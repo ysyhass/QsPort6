@@ -1,3 +1,4 @@
+
 name: Build and Release QsPort6
 
 on:
@@ -26,12 +27,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Setup Android SDK Build Tools
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install Android Build Tools
         run: |
-          sdkmanager "build-tools;36.0.0"
+          sdkmanager --install "build-tools;36.0.0"
           echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
 
       - name: Grant Gradle permissions
@@ -41,7 +44,27 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/qsport-release.jks"
+          set -e
+
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "KEYSTORE_BASE64 secret is empty!"
+            exit 1
+          fi
+
+          printf '%s' "$KEYSTORE_BASE64" \
+            | base64 --decode > "$RUNNER_TEMP/qsport-release.jks"
+
+          test -s "$RUNNER_TEMP/qsport-release.jks"
+
+      - name: Validate signing keystore
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          keytool -list \
+            -keystore "$RUNNER_TEMP/qsport-release.jks" \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -alias "$KEY_ALIAS"
 
       - name: Build signed Release APK
         env:
@@ -59,10 +82,18 @@ jobs:
       - name: Verify APK signatures
         run: |
           set -e
-          for apk in $(find . -path '*/build/outputs/apk/release/*.apk'); do
-            echo "Verifying $apk"
+          count=0
+
+          while IFS= read -r -d '' apk; do
+            echo "Verifying: $apk"
             apksigner verify --verbose "$apk"
-          done
+            count=$((count + 1))
+          done < <(find . -path '*/build/outputs/apk/release/*.apk' -print0)
+
+          if [ "$count" -eq 0 ]; then
+            echo "No release APKs found!"
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
