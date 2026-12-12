@@ -1,4 +1,7 @@
-# One UI 6 QS Panel (LSPosed module)
+# QSPort6 (OneUI 6)
+
+**README.md is outdated, don't listen to it. Just install the app and read there.**
+Expect a lot of bugs and crashes, I suggest using LSPosed instead of Vector as LSPosed has auto safe mode after something breaks.
 
 Gives One UI 9.0 (system B) the quick settings and notification panel style of One UI 6.x (system A).
 Scope: `com.android.systemui`. Same replacement is used for separate and together panel modes.
