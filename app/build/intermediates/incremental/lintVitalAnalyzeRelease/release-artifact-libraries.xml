@@ -1,0 +1,17 @@
+<libraries>
+  <library
+      name=":@@:xposed-api::release"
+      jars="/data/data/com.termux/files/home/.gradle/caches/9.8.0/transforms/cee51bfe73e955dfd6ab18ff28f9bd1b/transformed/out/jars/classes.jar:/data/data/com.termux/files/home/.gradle/caches/9.8.0/transforms/cee51bfe73e955dfd6ab18ff28f9bd1b/transformed/out/jars/libs/R.jar"
+      resolved="QsPort:xposed-api:unspecified"
+      partialResultsDir="/data/data/com.termux/files/home/QsPort/xposed-api/build/intermediates/lint_vital_partial_results/release/lintVitalAnalyzeRelease/out"
+      provided="true"
+      folder="/data/data/com.termux/files/home/.gradle/caches/9.8.0/transforms/cee51bfe73e955dfd6ab18ff28f9bd1b/transformed/out"
+      manifest="AndroidManifest.xml"
+      resFolder="res"
+      assetsFolder="assets"
+      lintJar="lint.jar"
+      publicResources="public.txt"
+      symbolFile="R.txt"
+      externalAnnotations="annotations.zip"
+      proguardRules="proguard.txt"/>
+</libraries>

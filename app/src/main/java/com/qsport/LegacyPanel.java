@@ -75,6 +75,10 @@ final class LegacyPanel {
     private ViewTreeObserver.OnPreDrawListener areaListener;
     private String areaSig = "";
     private View brightnessWrap;
+    private Object controller;
+    private boolean editing;
+
+    void setController(Object c) { controller = c; }
     private boolean alive;
     private int retries;
     private int lastCount = -1;
@@ -303,10 +307,28 @@ final class LegacyPanel {
     }
 
     private void wirePill(final PillTile p, final Object tile, Class<?> callbackCls, Method addCallback) throws Exception {
-        Updater up = new Updater() { @Override public void apply(Object s) { p.update(s); } };
+        // SystemUI's own tile view is a LaunchableView and wires click / long click exactly like the stock panel
+        // (a plain view crashes tiles that launch activities, e.g. SmartThings). It sits invisible inside the pill.
+        Class<?> tileView = cl.loadClass("com.android.systemui.qs.tileimpl.SecQSTileView");
+        Class<?> tileViewBase = cl.loadClass("com.android.systemui.plugins.qs.QSTileView");
+        Class<?> qsTile = cl.loadClass("com.android.systemui.plugins.qs.QSTile");
+        Class<?> stateCls = cl.loadClass("com.android.systemui.plugins.qs.QSTile$State");
+        final View nv = makeNativeTile(tileView);
+        tileViewBase.getMethod("init", qsTile).invoke(nv, tile);
+        final Method nvState = tileViewBase.getMethod("onStateChanged", stateCls);
+        p.attachNative(nv);
+        Updater up = new Updater() { @Override public void apply(Object s) {
+            p.update(s);
+            try { nvState.invoke(nv, s); } catch (Throwable ignored) { }
+        }};
         register(tile, p, up, callbackCls, addCallback);
-        p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { invoke(mClick, tile, v); } });
-        p.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { invoke(mLongClick, tile, v); return true; } });
+        p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            if (!p.nativeClick(false)) invoke(mClick, tile, v);
+        }});
+        p.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) {
+            if (!p.nativeClick(true)) invoke(mLongClick, tile, v);
+            return true;
+        }});
     }
 
     private void invoke(Method m, Object tile, View from) {
@@ -344,6 +366,15 @@ final class LegacyPanel {
         records.add(r);
     }
 
+    private View makeNativeTile(Class<?> tileView) throws Exception {
+        try {
+            return (View) tileView.getConstructor(Context.class, boolean.class, boolean.class, boolean.class, boolean.class)
+                    .newInstance(ctx, false, true, false, false);
+        } catch (Throwable t) {
+            return (View) tileView.getConstructor(Context.class).newInstance(ctx);
+        }
+    }
+
     private View makeGridTile(Class<?> tileView) throws Exception {
         try {
             return (View) tileView.getConstructor(Context.class, boolean.class, boolean.class, boolean.class, boolean.class)
@@ -351,6 +382,13 @@ final class LegacyPanel {
         } catch (Throwable t) {
             return (View) tileView.getConstructor(Context.class).newInstance(ctx);
         }
+    }
+
+    private static Field findField(Class<?> c, String name) throws Exception {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            try { Field f = k.getDeclaredField(name); f.setAccessible(true); return f; } catch (NoSuchFieldException ignored) { }
+        }
+        throw new NoSuchFieldException(name);
     }
 
     private static Method findOneArg(Class<?> c, String name) {
@@ -410,24 +448,40 @@ final class LegacyPanel {
         row.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         row.setPadding(dp(24), 0, dp(Config.SIDE_MARGIN_DP - 4), 0);
         row.addView(icon("tw_ic_ab_edit_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
-            try { adapter.getClass().getMethod("goToPanelSettingScene").invoke(adapter); } catch (Throwable t) { log("edit " + t); }
+            Object vm = QsPanelHook.sceneViewModel();
+            try {
+                if (vm == null || controller == null) throw new IllegalStateException("scene view model not captured");
+                vm.getClass().getMethod("launchEditMode").invoke(vm);
+                // edit mode only exists in the Compose panel: show it until the shade closes
+                editing = true;
+                if (panelView != null) panelView.setVisibility(View.INVISIBLE);
+                QsPanelHook.attachCompose(controller);
+            } catch (Throwable t) {
+                editing = false;
+                if (panelView != null) panelView.setVisibility(View.VISIBLE);
+                log("edit " + t);
+            }
         }}));
         row.addView(icon("tw_ic_ab_power_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
+            Object vm = QsPanelHook.sceneViewModel();
             try {
-                Intent i = new Intent("android.intent.action.CLOSE_SYSTEM_DIALOGS");
-                ctx.sendBroadcast(i);
-                Intent p = new Intent("com.samsung.android.intent.action.SHOW_POWER_MENU");
-                p.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(p);
+                if (vm == null) throw new IllegalStateException("scene view model not captured");
+                vm.getClass().getMethod("launchPowerMenu").invoke(vm);
             } catch (Throwable t) { log("power " + t); }
         }}));
         row.addView(icon("tw_ic_ab_setting_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
+            Object vm = QsPanelHook.sceneViewModel();
             try {
-                Intent i = new Intent(Settings.ACTION_SETTINGS);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(i);
-                collapsePanels();
-            } catch (Throwable t) { log("settings " + t); }
+                if (vm == null) throw new IllegalStateException("scene view model not captured");
+                vm.getClass().getMethod("launchSettings").invoke(vm);
+            } catch (Throwable t) {
+                try {
+                    Intent i = new Intent(Settings.ACTION_SETTINGS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(i);
+                    collapsePanels();
+                } catch (Throwable t2) { log("settings " + t2); }
+            }
         }}));
         return row;
     }
@@ -486,6 +540,14 @@ final class LegacyPanel {
                     Object v = flowGet.invoke(flow);
                     float e = v instanceof Number ? ((Number) v).floatValue() : 1f;
                     if (Math.abs(e - lastLogged) > 0.25f) { lastLogged = e; log("expansion=" + e); }
+                    if (editing) {
+                        if (e < 0.05f) { // shade closed: drop the Compose edit view and bring the panel back
+                            editing = false;
+                            for (int i = root.getChildCount() - 1; i >= 0; i--) if (root.getChildAt(i) != panelView) root.removeViewAt(i);
+                            col.setVisibility(View.VISIBLE);
+                        }
+                        return true;
+                    }
                     float a = clamp((e - 0.25f) / 0.75f);
                     col.setAlpha(a);
                     col.setVisibility(a <= 0.01f ? View.INVISIBLE : View.VISIBLE);
@@ -625,9 +687,11 @@ final class LegacyPanel {
 
         final android.content.ContentResolver cr = ctx.getContentResolver();
         final Runnable refreshIcon = new Runnable() { @Override public void run() {
-            Drawable d = icon.getDrawable();
-            if (d == null) { d = drawable("ic_brightness"); if (d != null) icon.setImageDrawable(d); }
-            if (d != null) d.setLevel(Math.round(sb.getProgress() / 255f * 10000));
+            if (icon.getDrawable() == null) {
+                Drawable d = drawable("ic_brightness2"); // Samsung's sun, same one the notification panel slider uses
+                if (d == null) d = drawable("ic_brightness_full");
+                if (d != null) icon.setImageDrawable(d);
+            }
             icon.setColorFilter(sb.getProgress() > 40 ? 0xFF1F1F1F : Color.WHITE);
         }};
         try { sb.setProgress(Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)); } catch (Throwable ignored) { }
@@ -767,6 +831,39 @@ final class LegacyPanel {
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             tlp.leftMargin = dp(wide ? 12 : 10);
             addView(texts, tlp);
+        }
+
+        private View nativeView;
+        private View nativeIconFrame;
+
+        void attachNative(View nv) {
+            nativeView = nv;
+            nv.setAlpha(0f);
+            nv.setClickable(false);
+            nv.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            addView(nv, new LinearLayout.LayoutParams(0, 0)); // laid out below, stays out of the pill's own layout
+            try {
+                java.lang.reflect.Field f = findField(nv.getClass(), "mIconFrame");
+                nativeIconFrame = (View) f.get(nv);
+            } catch (Throwable t) { nativeIconFrame = null; }
+        }
+
+        /** Triggers the stock tile's click / long click. Returns false if that is not possible. */
+        boolean nativeClick(boolean longClick) {
+            try {
+                if (nativeIconFrame == null) return false;
+                return longClick ? nativeIconFrame.performLongClick() : nativeIconFrame.performClick();
+            } catch (Throwable t) { log("native click " + t); return false; }
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return true; }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (nativeView != null) { // give the invisible native tile real bounds so animations can start from it
+                nativeView.measure(MeasureSpec.makeMeasureSpec(r - l, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(b - t, MeasureSpec.EXACTLY));
+                nativeView.layout(0, 0, r - l, b - t);
+            }
         }
 
         private int lastTint = 0;

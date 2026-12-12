@@ -1,0 +1,7 @@
+com.qsport.app-pngs-0 /data/data/com.termux/files/home/QsPort/app/build/generated/res/pngs/release
+com.qsport.app-resValues-1 /data/data/com.termux/files/home/QsPort/app/build/generated/res/resValues/release
+com.qsport.app-packageReleaseResources-2 /data/data/com.termux/files/home/QsPort/app/build/intermediates/incremental/release/packageReleaseResources/merged.dir
+com.qsport.app-packageReleaseResources-3 /data/data/com.termux/files/home/QsPort/app/build/intermediates/incremental/release/packageReleaseResources/stripped.dir
+com.qsport.app-release-4 /data/data/com.termux/files/home/QsPort/app/build/intermediates/merged_res/release/mergeReleaseResources
+com.qsport.app-main-5 /data/data/com.termux/files/home/QsPort/app/src/main/res
+com.qsport.app-release-6 /data/data/com.termux/files/home/QsPort/app/src/release/res

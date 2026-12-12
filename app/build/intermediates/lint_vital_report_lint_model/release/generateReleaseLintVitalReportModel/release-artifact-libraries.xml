@@ -1,0 +1,6 @@
+<libraries>
+  <library
+      name=":@@:xposed-api::release"
+      project=":xposed-api"
+      provided="true"/>
+</libraries>

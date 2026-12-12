@@ -1,0 +1,8 @@
+<dependencies>
+  <compile
+      roots=":@@:xposed-api::release">
+    <dependency
+        name=":@@:xposed-api::release"
+        simpleName="QsPort:xposed-api"/>
+  </compile>
+</dependencies>

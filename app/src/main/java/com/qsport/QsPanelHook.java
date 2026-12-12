@@ -23,6 +23,20 @@ final class QsPanelHook {
     private static volatile Object splitHelper;
 
     static Object splitHelper() { return splitHelper; }
+
+    private static volatile Object sceneViewModel;
+    static Object sceneViewModel() { return sceneViewModel; }
+
+    /** Runs the original Compose attach (used for edit mode, which only exists in the Compose panel). */
+    static void attachCompose(Object controller) {
+        try {
+            bypass = true;
+            java.lang.reflect.Method m = controller.getClass().getDeclaredMethod("attachComposeView");
+            m.setAccessible(true);
+            m.invoke(controller);
+        } catch (Throwable t) { LegacyPanel.log("compose attach failed: " + t); }
+        finally { bypass = false; }
+    }
     private static volatile boolean bypass;
     private static final Map<Object, LegacyPanel> PANELS = new WeakHashMap<>();
 
@@ -47,6 +61,13 @@ final class QsPanelHook {
                 });
             } catch (Throwable t) { LegacyPanel.log("split helper hook failed: " + t); }
 
+            try {
+                Class<?> vmCls = cl.loadClass("com.android.systemui.samsung.quicksetting.ui.panel.QuickSettingSceneViewModel");
+                XposedBridge.hookAllConstructors(vmCls, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) { sceneViewModel = param.thisObject; }
+                });
+            } catch (Throwable t) { LegacyPanel.log("scene view model hook failed: " + t); }
+
             Class<?> compose = cl.loadClass("com.android.systemui.samsung.quicksetting.SecQSPanelCompose");
             XposedHelpers.findAndHookMethod(compose, "attachComposeView", new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(final MethodHookParam param) {
@@ -59,6 +80,7 @@ final class QsPanelHook {
                         Object adapter = field(param.thisObject, "composeAdapter");
                         if (adapter == null) { LegacyPanel.log("compose adapter not found"); return; }
                         LegacyPanel panel = new LegacyPanel(cl, host, adapter, (FrameLayout) view);
+                        panel.setController(param.thisObject);
                         synchronized (PANELS) { PANELS.put(param.thisObject, panel); }
                         param.setResult(null); // skip Compose
                         final Object controller = param.thisObject;

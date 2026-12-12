@@ -52,5 +52,5 @@
     <color name="sec_qs_tiles_ripple_background">#1affffff</color>
     <color name="tw_progress_color_control_activated">#fff5f5f5</color>
     <color name="tw_progress_color_control_normal">#26ffffff</color>
-    <string name="app_name">One UI 6 QS Panel</string>
+    <string name="app_name">QSPort6</string>
 </resources>
