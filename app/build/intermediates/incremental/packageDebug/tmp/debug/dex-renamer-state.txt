@@ -1,0 +1,7 @@
+#Sat Dec 12 13:26:48 GMT 2026
+base.0=/data/data/com.termux/files/home/QsPort/app/build/intermediates/dex/debug/mergeProjectDexDebug/0/classes.dex
+base.1=/data/data/com.termux/files/home/QsPort/app/build/intermediates/dex/debug/mergeProjectDexDebug/13/classes.dex
+path.0=0/classes.dex
+path.1=13/classes.dex
+renamed.0=classes.dex
+renamed.1=classes2.dex

@@ -1,0 +1,73 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:2:1-18:12
+INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:2:1-18:12
+INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:2:1-18:12
+INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:2:1-18:12
+	package
+		INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml
+	android:versionName
+		INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml
+	android:versionCode
+		INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml
+	xmlns:android
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:2:11-69
+application
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:3:5-17:19
+INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:3:5-17:19
+	android:extractNativeLibs
+		INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml
+	android:label
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:4:9-41
+	android:allowBackup
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:5:9-36
+	android:theme
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:6:9-68
+meta-data#xposedmodule
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:7:9-71
+	android:value
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:7:48-68
+	android:name
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:7:20-47
+meta-data#xposeddescription
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:9-145
+	android:value
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:53-142
+	android:name
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:20-52
+meta-data#xposedminversion
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:9:9-73
+	android:value
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:9:52-70
+	android:name
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:9:20-51
+meta-data#xposedscope
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:10:9-88
+	android:resource
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:10:47-85
+	android:name
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:10:20-46
+activity#com.qsport.MainActivity
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:11:9-16:20
+	android:exported
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:11:48-71
+	android:name
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:11:19-47
+intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:12:13-15:29
+action#android.intent.action.MAIN
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:13:17-69
+	android:name
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:13:25-66
+category#android.intent.category.LAUNCHER
+ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:14:17-77
+	android:name
+		ADDED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:14:27-74
+uses-sdk
+INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml
+INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from /data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml

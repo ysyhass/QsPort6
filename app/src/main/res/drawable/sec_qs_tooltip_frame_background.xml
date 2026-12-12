@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list
+  xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:left="10.0dp" android:top="6.0dp" android:right="10.0dp" android:bottom="6.0dp">
+        <shape android:shape="rectangle">
+            <padding android:left="28.0dp" android:top="16.0dp" android:right="28.0dp" android:bottom="16.0dp" />
+            <corners android:radius="21.0dp" />
+            <solid android:color="@color/qs_detail_layout_popup_menu_background_color_no_blur" />
+        </shape>
+    </item>
+</layer-list>

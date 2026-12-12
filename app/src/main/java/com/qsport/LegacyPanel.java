@@ -1,0 +1,955 @@
+package com.qsport;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.database.ContentObserver;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Locale;
+
+import de.robv.android.xposed.XposedBridge;
+
+/**
+ * View-based One UI 6 style (separate mode) quick settings panel:
+ * icon row, two wide tiles, a card with the paged labelled tile grid, a card with the brightness bar
+ * and two mini tiles, and two wide tiles at the bottom. Tiles come from SystemUI's own tile host,
+ * everything is reached by reflection.
+ */
+final class LegacyPanel {
+
+    private static final String PKG = "com.android.systemui";
+
+    private final ClassLoader cl;
+    private final Object host;
+    private final Object adapter;
+    private final FrameLayout root;
+    private final Context ctx;
+    private final List<Record> records = new ArrayList<>();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+
+    private View panelView;
+    private LinearLayout iconRow;
+    private Pager pager;
+    private LinearLayout dots;
+    private SeekBar brightness;
+    private ContentObserver brightnessObserver;
+    private Object flow;
+    private Method flowGet;
+    private ViewTreeObserver.OnPreDrawListener preDraw;
+    private float lastLogged = -2f;
+    private Map<Object, Object> aCollapsible, aNonCollapsible, aSlidable;
+    private java.lang.reflect.Constructor<?> rectCtor;
+    private ViewTreeObserver.OnPreDrawListener areaListener;
+    private String areaSig = "";
+    private View brightnessWrap;
+    private boolean alive;
+    private int retries;
+    private int lastCount = -1;
+
+    // reflection handles (resolved once per attach)
+    private Method mClick, mLongClick, mLabel;
+
+    private interface Updater { void apply(Object state); }
+
+    private static final class Record {
+        Object tile; View view; Object callback; Updater updater;
+    }
+
+    LegacyPanel(ClassLoader cl, Object host, Object adapter, FrameLayout root) {
+        this.cl = cl; this.host = host; this.adapter = adapter; this.root = root; this.ctx = root.getContext();
+    }
+
+    // ---------------- lifecycle ----------------
+
+    private int tileCount() {
+        try {
+            Collection<?> c = (Collection<?>) host.getClass().getMethod("getTiles").invoke(host);
+            return c == null ? 0 : c.size();
+        } catch (Throwable t) { return 0; }
+    }
+
+    /** Builds the panel as soon as SystemUI's tiles are loaded, rebuilds when their count changes. */
+    void start(final Runnable giveUp) {
+        alive = true;
+        uiHandler.post(new Runnable() {
+            @Override public void run() {
+                if (!alive) return;
+                long delay = 500;
+                try {
+                    if (panelView == null) {
+                        attach();
+                        lastCount = tileCount();
+                        delay = 2000;
+                    } else if (tileCount() != lastCount) {
+                        detachViews();
+                        attach();
+                        lastCount = tileCount();
+                        delay = 2000;
+                    } else {
+                        delay = 2000;
+                    }
+                } catch (IllegalStateException notReady) {
+                    if (++retries > 60 && panelView == null) { alive = false; log("tiles never loaded, giving up"); giveUp.run(); return; }
+                } catch (Throwable t) {
+                    log("panel build failed: " + t);
+                    if (panelView == null) { alive = false; giveUp.run(); return; }
+                }
+                uiHandler.postDelayed(this, delay);
+            }
+        });
+    }
+
+    void stop() { alive = false; detachViews(); }
+
+    // ---------------- build ----------------
+
+    void attach() throws Exception {
+        Class<?> qsTile = cl.loadClass("com.android.systemui.plugins.qs.QSTile");
+        Class<?> tileViewBase = cl.loadClass("com.android.systemui.plugins.qs.QSTileView");
+        Class<?> tileView = cl.loadClass("com.android.systemui.qs.tileimpl.SecQSTileView");
+        Class<?> callbackCls = cl.loadClass("com.android.systemui.plugins.qs.QSTile$Callback");
+        Class<?> stateCls = cl.loadClass("com.android.systemui.plugins.qs.QSTile$State");
+
+        Collection<?> all = (Collection<?>) host.getClass().getMethod("getTiles").invoke(host);
+        if (all == null || all.isEmpty()) throw new IllegalStateException("no tiles yet");
+
+        final Method isAvailable = qsTile.getMethod("isAvailable");
+        final Method getSpec = qsTile.getMethod("getTileSpec");
+        try { mLabel = qsTile.getMethod("getTileLabel"); } catch (Throwable t) { mLabel = null; }
+        final Method addCallback = qsTile.getMethod("addCallback", callbackCls);
+        final Method setListening = qsTile.getMethod("setListening", Object.class, boolean.class);
+        final Method refresh = qsTile.getMethod("refreshState");
+        final Method getState = qsTile.getMethod("getState");
+        mClick = findOneArg(qsTile, "click");
+        mLongClick = findOneArg(qsTile, "longClick");
+        final Method viewInit = tileViewBase.getMethod("init", qsTile);
+        final Method viewState = tileViewBase.getMethod("onStateChanged", stateCls);
+
+        // ---- sort tiles into slots ----
+        List<Object> pool = new ArrayList<>();
+        StringBuilder specs = new StringBuilder();
+        for (Object t : all) {
+            try {
+                if (!(Boolean) isAvailable.invoke(t)) continue;
+                pool.add(t);
+                specs.append(getSpec.invoke(t)).append(' ');
+            } catch (Throwable ignored) { }
+        }
+        if (pool.isEmpty()) throw new IllegalStateException("no usable tiles");
+        log("tile specs: " + specs);
+        Object[] top = take(pool, getSpec, mLabel, Config.TOP_SPECS);
+        Object[] mini = take(pool, getSpec, mLabel, Config.MINI_SPECS);
+        Object[] bottom = take(pool, getSpec, mLabel, Config.BOTTOM_SPECS);
+        if (top[0] == null && top[1] == null) { // nothing matched: use the first two as the wide tiles
+            top[0] = pool.size() > 0 ? pool.remove(0) : null;
+            top[1] = pool.size() > 0 ? pool.remove(0) : null;
+        }
+
+        // ---- layout ----
+        final int side = dp(Config.SIDE_MARGIN_DP);
+        LinearLayout col = new SwipeCol(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
+        col.setPadding(0, dp(Config.PANEL_TOP_PADDING_DP), 0, dp(Config.BOTTOM_PADDING_DP));
+
+        iconRow = buildIconRow();
+        col.addView(iconRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        // wide tiles (top)
+        LinearLayout topRow = wideRow(top, true, addCallback, setListening, getState, refresh);
+        if (topRow != null) col.addView(topRow, lp(side, 6, side, 0));
+
+        // card 1: paged grid
+        LinearLayout card1 = card();
+        pager = new Pager(ctx);
+        LinearLayout pages = new LinearLayout(ctx);
+        pages.setOrientation(LinearLayout.HORIZONTAL);
+        final int gridH = dp(Config.GRID_CELL_HEIGHT_DP * Config.ROWS_PER_PAGE + Config.GRID_ROW_MARGIN_DP * (Config.ROWS_PER_PAGE + 1));
+        pager.addView(pages, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, gridH));
+        card1.addView(pager, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, gridH));
+        dots = new LinearLayout(ctx);
+        dots.setOrientation(LinearLayout.HORIZONTAL);
+        dots.setGravity(Gravity.CENTER);
+        card1.addView(dots, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Config.A_PAGE_INDICATOR_HEIGHT_DP)));
+
+        final int perPage = Config.COLUMNS * Config.ROWS_PER_PAGE;
+        int n = 0;
+        TileGrid grid = null;
+        for (Object tile : pool) {
+            try {
+                if (n % perPage == 0) {
+                    grid = new TileGrid(ctx, Config.COLUMNS, Config.ROWS_PER_PAGE, gridH);
+                    pages.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, gridH));
+                }
+                final View v = makeGridTile(tileView);
+                viewInit.invoke(v, tile);
+                try { tileViewBase.getMethod("setShowLabels", boolean.class).invoke(v, true); } catch (Throwable ignored) {
+                    try { v.getClass().getMethod("setShowLabels", boolean.class).invoke(v, true); } catch (Throwable ignored2) { }
+                }
+                Updater up = new Updater() { @Override public void apply(Object s) {
+                    try { viewState.invoke(v, s); } catch (Throwable t) { log("state " + t); }
+                }};
+                register(tile, v, up, callbackCls, addCallback);
+                grid.addView(v);
+                n++;
+            } catch (Throwable t) { log("grid tile skipped: " + t); }
+        }
+        int pageCount = Math.max(1, (n + perPage - 1) / perPage);
+        for (int i = 0; i < pageCount; i++) {
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(5), dp(5));
+            dlp.leftMargin = dp(3); dlp.rightMargin = dp(3);
+            dots.addView(dot(i == 0), dlp);
+        }
+        dots.setVisibility(pageCount > 1 ? View.VISIBLE : View.INVISIBLE);
+        pager.setPages(pageCount, dots);
+        LinearLayout.LayoutParams c1 = lp(side, Config.CARD_GAP_DP, side, 0);
+        col.addView(card1, c1);
+
+        // card 2: brightness + mini tiles
+        LinearLayout card2 = card();
+        card2.setPadding(dp(16), dp(14), dp(16), dp(10));
+        FrameLayout bright = buildBrightness();
+        brightnessWrap = bright;
+        card2.addView(bright, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Config.A_BRIGHTNESS_HEIGHT_DP)));
+        LinearLayout miniRow = new LinearLayout(ctx);
+        miniRow.setOrientation(LinearLayout.HORIZONTAL);
+        boolean anyMini = false;
+        for (Object t : mini) {
+            if (t == null) continue;
+            anyMini = true;
+            PillTile p = new PillTile(ctx, false);
+            wirePill(p, t, callbackCls, addCallback);
+            miniRow.addView(p, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        }
+        if (anyMini) {
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+            mlp.topMargin = dp(10);
+            card2.addView(miniRow, mlp);
+        }
+        col.addView(card2, lp(side, Config.CARD_GAP_DP, side, 0));
+
+        // wide tiles (bottom)
+        LinearLayout bottomRow = wideRow(bottom, true, addCallback, setListening, getState, refresh);
+        if (bottomRow != null) col.addView(bottomRow, lp(side, Config.CARD_GAP_DP, side, 0));
+
+        root.setVisibility(View.VISIBLE);
+        root.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        panelView = col;
+        trackHeader(col);
+        installExpansion(col);
+
+        // ---- go live ----
+        for (Record r : records) {
+            try {
+                setListening.invoke(r.tile, this, true);
+                refresh.invoke(r.tile);
+                Object st = getState.invoke(r.tile);
+                if (st != null) r.updater.apply(st);
+            } catch (Throwable t) { log("listen " + t); }
+        }
+        log("panel attached: wide=" + count(top) + " mini=" + count(mini) + " bottom=" + count(bottom) + " grid=" + n + " pages=" + pageCount);
+    }
+
+    private static int count(Object[] a) { int c = 0; for (Object o : a) if (o != null) c++; return c; }
+
+    private LinearLayout wideRow(Object[] tiles, boolean wide, Method addCallback, Method setListening, Method getState, Method refresh) throws Exception {
+        if (count(tiles) == 0) return null;
+        Class<?> callbackCls = cl.loadClass("com.android.systemui.plugins.qs.QSTile$Callback");
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < tiles.length; i++) {
+            if (tiles[i] == null) continue;
+            PillTile p = new PillTile(ctx, true);
+            wirePill(p, tiles[i], callbackCls, addCallback);
+            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, dp(Config.WIDE_TILE_HEIGHT_DP), 1f);
+            if (i > 0 && count(new Object[]{tiles[0]}) > 0) l.leftMargin = dp(Config.WIDE_TILE_GAP_DP);
+            row.addView(p, l);
+        }
+        return row;
+    }
+
+    private void wirePill(final PillTile p, final Object tile, Class<?> callbackCls, Method addCallback) throws Exception {
+        Updater up = new Updater() { @Override public void apply(Object s) { p.update(s); } };
+        register(tile, p, up, callbackCls, addCallback);
+        p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { invoke(mClick, tile, v); } });
+        p.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { invoke(mLongClick, tile, v); return true; } });
+    }
+
+    private void invoke(Method m, Object tile, View from) {
+        if (m == null) return;
+        try { m.invoke(tile, expandable(from)); } catch (Throwable t) { log("tile action " + t); }
+    }
+
+    /** Expandable.fromView(view), so tiles open their menus the same way as with SystemUI's own tile views. */
+    private Object expandable(View v) {
+        try {
+            Class<?> e = cl.loadClass("com.android.systemui.animation.Expandable");
+            Object comp = e.getField("Companion").get(null);
+            return comp.getClass().getMethod("fromView", View.class).invoke(comp, v);
+        } catch (Throwable t) { return null; }
+    }
+
+    private void register(Object tile, View view, final Updater up, Class<?> callbackCls, Method addCallback) throws Exception {
+        final Handler main = new Handler(Looper.getMainLooper());
+        Object cb = Proxy.newProxyInstance(cl, new Class<?>[]{callbackCls}, new InvocationHandler() {
+            @Override public Object invoke(Object proxy, Method m, final Object[] a) {
+                String name = m.getName();
+                if (name.equals("onStateChanged")) {
+                    final Object state = a[0];
+                    main.post(new Runnable() { @Override public void run() { up.apply(state); } });
+                    return null;
+                }
+                if (name.equals("hashCode")) return System.identityHashCode(proxy);
+                if (name.equals("equals")) return proxy == a[0];
+                if (name.equals("toString")) return "QsPortCallback";
+                return null;
+            }
+        });
+        addCallback.invoke(tile, cb);
+        Record r = new Record(); r.tile = tile; r.view = view; r.callback = cb; r.updater = up;
+        records.add(r);
+    }
+
+    private View makeGridTile(Class<?> tileView) throws Exception {
+        try {
+            return (View) tileView.getConstructor(Context.class, boolean.class, boolean.class, boolean.class, boolean.class)
+                    .newInstance(ctx, false, false, false, false);
+        } catch (Throwable t) {
+            return (View) tileView.getConstructor(Context.class).newInstance(ctx);
+        }
+    }
+
+    private static Method findOneArg(Class<?> c, String name) {
+        for (Method m : c.getMethods()) if (m.getName().equals(name) && m.getParameterTypes().length == 1) return m;
+        return null;
+    }
+
+    /** Removes from the pool and returns, for each slot, the first tile whose spec contains one of the keywords. */
+    private static Object[] take(List<Object> pool, Method getSpec, Method getLabel, String[][] slots) {
+        Object[] out = new Object[slots.length];
+        for (int i = 0; i < slots.length; i++) {
+            outer:
+            for (Object t : pool) {
+                String spec;
+                try {
+                    spec = String.valueOf(getSpec.invoke(t));
+                    if (getLabel != null) { try { spec += " " + getLabel.invoke(t); } catch (Throwable ignored) { } }
+                    spec = spec.toLowerCase(Locale.ROOT);
+                } catch (Throwable e) { continue; }
+                for (String k : slots[i]) {
+                    if (spec.contains(k)) { out[i] = t; break outer; }
+                }
+            }
+            if (out[i] != null) pool.remove(out[i]);
+        }
+        return out;
+    }
+
+    // ---------------- teardown ----------------
+
+    private void detachViews() {
+        try {
+            Class<?> qsTile = cl.loadClass("com.android.systemui.plugins.qs.QSTile");
+            Class<?> callbackCls = cl.loadClass("com.android.systemui.plugins.qs.QSTile$Callback");
+            Method setListening = qsTile.getMethod("setListening", Object.class, boolean.class);
+            Method removeCallback = qsTile.getMethod("removeCallback", callbackCls);
+            for (Record r : records) {
+                try { setListening.invoke(r.tile, this, false); } catch (Throwable ignored) { }
+                try { removeCallback.invoke(r.tile, r.callback); } catch (Throwable ignored) { }
+            }
+        } catch (Throwable t) { log("detach " + t); }
+        records.clear();
+        if (preDraw != null) { try { root.getViewTreeObserver().removeOnPreDrawListener(preDraw); } catch (Throwable ignored) { } preDraw = null; }
+        removeAreas();
+        if (brightnessObserver != null) {
+            try { ctx.getContentResolver().unregisterContentObserver(brightnessObserver); } catch (Throwable ignored) { }
+            brightnessObserver = null;
+        }
+        if (panelView != null) { root.removeView(panelView); panelView = null; }
+    }
+
+    // ---------------- header icons, expansion ----------------
+
+    private LinearLayout buildIconRow() {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        row.setPadding(dp(24), 0, dp(Config.SIDE_MARGIN_DP - 4), 0);
+        row.addView(icon("tw_ic_ab_edit_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
+            try { adapter.getClass().getMethod("goToPanelSettingScene").invoke(adapter); } catch (Throwable t) { log("edit " + t); }
+        }}));
+        row.addView(icon("tw_ic_ab_power_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
+            try {
+                Intent i = new Intent("android.intent.action.CLOSE_SYSTEM_DIALOGS");
+                ctx.sendBroadcast(i);
+                Intent p = new Intent("com.samsung.android.intent.action.SHOW_POWER_MENU");
+                p.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(p);
+            } catch (Throwable t) { log("power " + t); }
+        }}));
+        row.addView(icon("tw_ic_ab_setting_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
+            try {
+                Intent i = new Intent(Settings.ACTION_SETTINGS);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+                collapsePanels();
+            } catch (Throwable t) { log("settings " + t); }
+        }}));
+        return row;
+    }
+
+    private ImageView icon(String drawableName, View.OnClickListener l) {
+        ImageView iv = new ImageView(ctx);
+        Drawable d = drawable(drawableName);
+        if (d != null) iv.setImageDrawable(d);
+        iv.setColorFilter(Color.WHITE);
+        iv.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(21), dp(21));
+        lp.leftMargin = dp(20);
+        iv.setLayoutParams(lp);
+        iv.setTranslationY(-dp(6));
+        return iv;
+    }
+
+    /** Keeps the panel starting at the top of the header's date/buttons row. */
+    private void trackHeader(final LinearLayout col) {
+        final int id = ctx.getResources().getIdentifier("quick_qs_date_buttons", "id", PKG);
+        if (id == 0) return;
+        final int[] a = new int[2], b = new int[2];
+        final Runnable apply = new Runnable() { @Override public void run() {
+            try {
+                View hdr = root.getRootView().findViewById(id);
+                if (hdr == null || hdr.getHeight() == 0) return;
+                hdr.getLocationInWindow(a); root.getLocationInWindow(b);
+                int top = Math.max(0, a[1] - b[1]);
+                if (col.getPaddingTop() != top) col.setPadding(0, top, 0, col.getPaddingBottom());
+                if (iconRow != null) {
+                    ViewGroup.LayoutParams hl = iconRow.getLayoutParams();
+                    if (hl.height != hdr.getHeight()) { hl.height = hdr.getHeight(); iconRow.setLayoutParams(hl); }
+                }
+            } catch (Throwable ignored) { }
+        }};
+        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int bt, int ol, int ot, int or, int ob) { apply.run(); }
+        });
+        root.post(apply);
+    }
+
+    /** Follows the shade's QS expansion (0 = collapsed, 1 = fully expanded) so the panel only shows when expanded. */
+    private void installExpansion(final LinearLayout col) {
+        try {
+            Field f = adapter.getClass().getDeclaredField("_expansionFraction");
+            f.setAccessible(true);
+            flow = f.get(adapter);
+            flowGet = flow.getClass().getMethod("getValue");
+        } catch (Throwable t) {
+            log("expansion flow unavailable, panel stays visible: " + t);
+            return;
+        }
+        preDraw = new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                try {
+                    Object v = flowGet.invoke(flow);
+                    float e = v instanceof Number ? ((Number) v).floatValue() : 1f;
+                    if (Math.abs(e - lastLogged) > 0.25f) { lastLogged = e; log("expansion=" + e); }
+                    float a = clamp((e - 0.25f) / 0.75f);
+                    col.setAlpha(a);
+                    col.setVisibility(a <= 0.01f ? View.INVISIBLE : View.VISIBLE);
+                } catch (Throwable ignored) { }
+                return true;
+            }
+        };
+        root.getViewTreeObserver().addOnPreDrawListener(preDraw);
+    }
+
+    // ---------------- swipe areas (B's own gesture system) ----------------
+
+    @SuppressWarnings("unchecked")
+    private void installAreas() {
+        try {
+            Class<?> rect = cl.loadClass("androidx.compose.ui.geometry.Rect");
+            rectCtor = rect.getConstructor(float.class, float.class, float.class, float.class);
+            aCollapsible = (Map<Object, Object>) fieldOf(adapter, "collapsibleAreas");
+            aNonCollapsible = (Map<Object, Object>) fieldOf(adapter, "nonCollapsibleAreas");
+            aSlidable = (Map<Object, Object>) fieldOf(adapter, "slidableAreas");
+        } catch (Throwable t) {
+            log("swipe areas unavailable: " + t);
+            return;
+        }
+        areaSig = "";
+        areaListener = new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() { try { updateAreas(); } catch (Throwable ignored) { } return true; }
+        };
+        root.getViewTreeObserver().addOnPreDrawListener(areaListener);
+        root.post(new Runnable() { @Override public void run() { try { updateAreas(); } catch (Throwable ignored) { } } });
+    }
+
+    private static Object fieldOf(Object o, String name) throws Exception {
+        Field f = o.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(o);
+    }
+
+    private Object rect(float l, float t, float r, float b) throws Exception { return rectCtor.newInstance(l, t, r, b); }
+
+    private void updateAreas() throws Exception {
+        if (aCollapsible == null || pager == null || brightnessWrap == null || root.getWidth() == 0) return;
+        int[] o = new int[2], p = new int[2], br = new int[2];
+        root.getLocationOnScreen(o); pager.getLocationOnScreen(p); brightnessWrap.getLocationOnScreen(br);
+        float L = o[0], T = o[1], R = L + root.getWidth(), B = T + root.getHeight();
+        float pl = p[0], pt = p[1], pr = pl + pager.getWidth(), pb = pt + pager.getHeight();
+        float bl = br[0], bt = br[1], brr = bl + brightnessWrap.getWidth(), bb = bt + brightnessWrap.getHeight();
+        String sig = L + "," + T + "," + R + "," + B + "," + pl + "," + pt + "," + pr + "," + pb + "," + bt;
+        if (sig.equals(areaSig)) return;
+        areaSig = sig;
+        aCollapsible.put("qsport", rect(L, T, R, B));              // swipe up anywhere collapses
+        aNonCollapsible.put("qsport_brightness", rect(bl, bt, brr, bb)); // ...except on the brightness slider
+        aSlidable.put("qsport_top", rect(L, T, R, pt));            // swipe sideways back to the notification panel
+        aSlidable.put("qsport_bottom", rect(L, pb, R, B));         // (everything except the tile pager itself)
+        aSlidable.put("qsport_left", rect(L, pt, pl, pb));
+        aSlidable.put("qsport_right", rect(pr, pt, R, pb));
+    }
+
+    private void removeAreas() {
+        if (areaListener != null) { try { root.getViewTreeObserver().removeOnPreDrawListener(areaListener); } catch (Throwable ignored) { } areaListener = null; }
+        try {
+            if (aCollapsible != null) aCollapsible.remove("qsport");
+            if (aNonCollapsible != null) aNonCollapsible.remove("qsport_brightness");
+            if (aSlidable != null) for (String k : new String[]{"qsport_top", "qsport_bottom", "qsport_left", "qsport_right"}) aSlidable.remove(k);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Swipe up: separate mode goes back to the notification panel (SecPanelSplitHelper state 1), otherwise the shade closes. */
+    private void goToNotificationPanel() {
+        try {
+            Object helper = QsPanelHook.splitHelper();
+            if (helper != null && (Boolean) helper.getClass().getMethod("isEnabled").invoke(helper)
+                    && (Boolean) helper.getClass().getMethod("isQSState").invoke(helper)) {
+                helper.getClass().getMethod("slide$1", int.class).invoke(helper, 1);
+                return;
+            }
+        } catch (Throwable t) { log("back to notifications failed, collapsing: " + t); }
+        collapsePanels();
+    }
+
+    /** Collapses the notification shade / QS panel (used after launching Settings and friends). */
+    private void collapsePanels() {
+        try {
+            Object sbm = ctx.getSystemService("statusbar");
+            sbm.getClass().getMethod("collapsePanels").invoke(sbm);
+        } catch (Throwable t) { log("collapse " + t); }
+    }
+
+    private static float clamp(float v) { return v < 0f ? 0f : (v > 1f ? 1f : v); }
+
+    // ---------------- brightness ----------------
+
+    private FrameLayout buildBrightness() {
+        FrameLayout wrap = new FrameLayout(ctx);
+        wrap.setClipChildren(false);
+        final SeekBar sb = new SeekBar(ctx);
+        sb.setMax(255);
+        sb.setSplitTrack(false);
+        sb.setPadding(0, 0, 0, 0);
+        Drawable prog = drawable("sec_brightness_progress_drawable");
+        if (prog instanceof LayerDrawable) {
+            LayerDrawable ld = (LayerDrawable) prog;
+            int h = dp(Config.A_BRIGHTNESS_HEIGHT_DP);
+            for (int i = 0; i < ld.getNumberOfLayers(); i++) ld.setLayerHeight(i, h);
+        }
+        if (prog != null) sb.setProgressDrawable(prog);
+        sb.setMinimumHeight(dp(Config.A_BRIGHTNESS_HEIGHT_DP));
+        sb.setThumb(null);
+        sb.setBackground(null);
+        brightness = sb;
+        wrap.addView(sb, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final ImageView icon = new ImageView(ctx);
+        int isz = dp(Config.A_BRIGHTNESS_ICON_DP);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(isz, isz, Gravity.START | Gravity.CENTER_VERTICAL);
+        ilp.leftMargin = dp(Config.A_BRIGHTNESS_ICON_START_DP);
+        icon.setLayoutParams(ilp);
+        icon.setClickable(false);
+        wrap.addView(icon);
+
+        ImageView more = new ImageView(ctx);
+        Drawable dots3 = drawable("ic_menu_more_ellipsis");
+        if (dots3 != null) more.setImageDrawable(dots3);
+        more.setColorFilter(Color.WHITE);
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.END | Gravity.CENTER_VERTICAL);
+        mlp.rightMargin = dp(12);
+        more.setLayoutParams(mlp);
+        more.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            try {
+                Intent i = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+                collapsePanels();
+            } catch (Throwable t) { log("brightness more " + t); }
+        }});
+        wrap.addView(more);
+
+        final android.content.ContentResolver cr = ctx.getContentResolver();
+        final Runnable refreshIcon = new Runnable() { @Override public void run() {
+            Drawable d = icon.getDrawable();
+            if (d == null) { d = drawable("ic_brightness"); if (d != null) icon.setImageDrawable(d); }
+            if (d != null) d.setLevel(Math.round(sb.getProgress() / 255f * 10000));
+            icon.setColorFilter(sb.getProgress() > 40 ? 0xFF1F1F1F : Color.WHITE);
+        }};
+        try { sb.setProgress(Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)); } catch (Throwable ignored) { }
+        refreshIcon.run();
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                refreshIcon.run();
+                if (!fromUser) return;
+                try {
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, Math.max(1, p));
+                } catch (Throwable t) { log("brightness " + t); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        brightnessObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override public void onChange(boolean selfChange) {
+                try { sb.setProgress(Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)); } catch (Throwable ignored) { }
+            }
+        };
+        try { cr.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, brightnessObserver); } catch (Throwable ignored) { }
+        return wrap;
+    }
+
+    // ---------------- helpers ----------------
+
+    private boolean night() {
+        return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Same color the notification cards use. */
+    private int cardColor() {
+        return night() ? colorRes("notification_material_background_color_dark", 0x4D000000)
+                       : colorRes("notification_material_background_color", 0x8CFFFFFF);
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(ctx);
+        c.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(Config.CARD_RADIUS_DP));
+        g.setColor(cardColor());
+        c.setBackground(g);
+        c.setPadding(0, 0, 0, dp(2));
+        return c;
+    }
+
+    private LinearLayout.LayoutParams lp(int l, int topDp, int r, int b) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.leftMargin = l; p.rightMargin = r; p.topMargin = dp(topDp); p.bottomMargin = b;
+        return p;
+    }
+
+    private Drawable drawable(String name) {
+        try {
+            Resources r = ctx.getResources();
+            int id = r.getIdentifier(name, "drawable", PKG);
+            return id == 0 ? null : r.getDrawable(id, ctx.getTheme()).mutate();
+        } catch (Throwable t) { return null; }
+    }
+
+    private int colorRes(String name, int fallback) {
+        try {
+            Resources r = ctx.getResources();
+            int id = r.getIdentifier(name, "color", PKG);
+            return id == 0 ? fallback : r.getColor(id, ctx.getTheme());
+        } catch (Throwable t) { return fallback; }
+    }
+
+    private int dp(float v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics());
+    }
+
+    private View dot(boolean selected) {
+        View v = new View(ctx);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(Color.WHITE);
+        v.setBackground(d);
+        v.setAlpha(selected ? 1f : 0.35f);
+        return v;
+    }
+
+    static void log(String s) { XposedBridge.log(Config.TAG + " " + s); }
+
+    // ---------------- custom views ----------------
+
+    /** Wide (icon left, label + secondary label right) or mini tile built from a tile's state. */
+    private final class PillTile extends LinearLayout {
+        private final boolean wide;
+        private final FrameLayout circle;
+        private final ImageView iconView;
+        private final TextView label, second;
+        private final GradientDrawable circleBg = new GradientDrawable();
+
+        PillTile(Context c, boolean wide) {
+            super(c);
+            this.wide = wide;
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setClickable(true);
+            if (wide) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(Config.WIDE_TILE_RADIUS_DP));
+                bg.setColor(cardColor());
+                setBackground(bg);
+                setPadding(dp(10), 0, dp(12), 0);
+            }
+            int size = dp(wide ? 50 : 34);
+            circleBg.setShape(GradientDrawable.OVAL);
+            circle = new FrameLayout(c);
+            circle.setBackground(circleBg);
+            iconView = new ImageView(c);
+            int pad = dp(wide ? 9 : 7);
+            iconView.setPadding(pad, pad, pad, pad);
+            circle.addView(iconView, new FrameLayout.LayoutParams(size, size));
+            addView(circle, new LinearLayout.LayoutParams(size, size));
+
+            LinearLayout texts = new LinearLayout(c);
+            texts.setOrientation(VERTICAL);
+            texts.setGravity(Gravity.CENTER_VERTICAL);
+            label = new TextView(c);
+            label.setTextColor(Color.WHITE);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, wide ? 14 : 13);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            texts.addView(label);
+            second = new TextView(c);
+            second.setTextColor(0xB3FFFFFF);
+            second.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            second.setSingleLine(true);
+            second.setEllipsize(TextUtils.TruncateAt.END);
+            second.setVisibility(GONE);
+            texts.addView(second);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.leftMargin = dp(wide ? 12 : 10);
+            addView(texts, tlp);
+        }
+
+        private int lastTint = 0;
+
+        private void tintIcon(int color) {
+            if (color == lastTint) return;
+            lastTint = color;
+            iconView.setColorFilter(color);
+            Paint paint = new Paint();
+            paint.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+            iconView.setLayerType(View.LAYER_TYPE_HARDWARE, paint);
+        }
+
+        void update(Object state) {
+            try {
+                int st = state.getClass().getField("state").getInt(state);
+                CharSequence l = (CharSequence) state.getClass().getField("label").get(state);
+                CharSequence s2 = (CharSequence) state.getClass().getField("secondaryLabel").get(state);
+                Object icon = state.getClass().getField("icon").get(state);
+                if (icon == null) {
+                    try {
+                        Object sup = state.getClass().getField("iconSupplier").get(state);
+                        if (sup instanceof java.util.function.Supplier) icon = ((java.util.function.Supplier<?>) sup).get();
+                    } catch (Throwable ignored) { }
+                }
+                boolean active = st == 2;
+                boolean unavailable = st == 0;
+                circleBg.setColor(active ? colorRes("qs_tile_round_background_on", 0xE6FFFFFF)
+                        : colorRes("qs_tile_round_background_off", 0x33FFFFFF));
+                label.setText(l);
+                if (wide && !TextUtils.isEmpty(s2)) { second.setText(s2); second.setVisibility(VISIBLE); }
+                else second.setVisibility(GONE);
+                Drawable d = null;
+                if (icon != null) d = (Drawable) icon.getClass().getMethod("getDrawable", Context.class).invoke(icon, getContext());
+                if (d == null) d = drawable("ic_cast"); // e.g. Smart view reports no icon
+                if (d != null) iconView.setImageDrawable(d.mutate());
+                tintIcon(active ? 0xFF1F1F1F : Color.WHITE);
+                setAlpha(unavailable ? 0.4f : 1f);
+            } catch (Throwable t) { log("pill update " + t); }
+        }
+    }
+
+    /** One page of tiles; measure/layout is One UI 6 TileLayout math, spread evenly across the card. */
+    private final class TileGrid extends ViewGroup {
+        private final int cols, rows, height;
+        private int cellW, cellH, marginH, marginV;
+
+        TileGrid(Context c, int cols, int rows, int height) {
+            super(c);
+            this.cols = cols; this.rows = rows; this.height = height;
+            setClipChildren(false); setClipToPadding(false);
+        }
+
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int w = MeasureSpec.getSize(wSpec);
+            cellW = dp(Config.A_TILE_WIDTH_DP);
+            cellH = dp(Config.GRID_CELL_HEIGHT_DP);
+            marginV = Math.max(0, (height - cellH * rows) / (rows + 1));
+            marginH = Math.max(0, (w - cellW * cols) / (cols + 1));
+            int cw = MeasureSpec.makeMeasureSpec(cellW, MeasureSpec.EXACTLY);
+            int ch = MeasureSpec.makeMeasureSpec(cellH, MeasureSpec.EXACTLY);
+            for (int i = 0; i < getChildCount(); i++) getChildAt(i).measure(cw, ch);
+            setMeasuredDimension(w, height);
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            int n = Math.min(getChildCount(), rows * cols);
+            for (int i = 0; i < n; i++) {
+                int row = i / cols, c = i % cols;
+                int top = (cellH + marginV) * row + marginV;
+                int cc = rtl ? cols - c - 1 : c;
+                int left = marginH + (cellW + marginH) * cc;
+                getChildAt(i).layout(left, top, left + cellW, top + getChildAt(i).getMeasuredHeight());
+            }
+        }
+    }
+
+    /** Vertical column that turns an upward swipe anywhere (except on the brightness slider) into "collapse the shade". */
+    private final class SwipeCol extends LinearLayout {
+        private float x0, y0;
+        private boolean tracking, taken;
+        private final int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+
+        SwipeCol(Context c) { super(c); }
+
+        private boolean onBrightness(MotionEvent ev) {
+            if (brightnessWrap == null) return false;
+            int[] o = new int[2];
+            brightnessWrap.getLocationOnScreen(o);
+            float x = ev.getRawX(), y = ev.getRawY();
+            return x >= o[0] && x <= o[0] + brightnessWrap.getWidth() && y >= o[1] && y <= o[1] + brightnessWrap.getHeight();
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    x0 = ev.getRawX(); y0 = ev.getRawY(); taken = false; tracking = !onBrightness(ev);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (tracking && !taken) {
+                        float dy = ev.getRawY() - y0, dx = Math.abs(ev.getRawX() - x0);
+                        if (-dy > slop * 2 && -dy > dx * 1.5f) { taken = true; return true; }
+                    }
+                    break;
+                default: break;
+            }
+            return false;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            if (taken) {
+                int a = ev.getActionMasked();
+                if (a == MotionEvent.ACTION_UP) {
+                    if (y0 - ev.getRawY() > dp(48)) goToNotificationPanel();
+                    taken = false;
+                } else if (a == MotionEvent.ACTION_CANCEL) taken = false;
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+    }
+
+    /** Horizontal pager: flick to change page, otherwise snaps to the nearest one. */
+    private static final class Pager extends HorizontalScrollView {
+        private int pageCount = 1;
+        private LinearLayout dotsRow;
+        private int current;
+        private boolean flung;
+        private float downX, downY;
+
+        Pager(Context c) {
+            super(c);
+            setHorizontalScrollBarEnabled(false);
+            setOverScrollMode(OVER_SCROLL_NEVER);
+            setFillViewport(false);
+        }
+
+        void setPages(int count, LinearLayout dots) { pageCount = Math.max(1, count); dotsRow = dots; }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            ViewGroup pages = (ViewGroup) getChildAt(0);
+            if (pages == null) return;
+            for (int i = 0; i < pages.getChildCount(); i++) {
+                ViewGroup.LayoutParams lp = pages.getChildAt(i).getLayoutParams();
+                if (lp.width != w) { lp.width = w; pages.getChildAt(i).setLayoutParams(lp); }
+            }
+        }
+
+        private void goTo(int page) {
+            int w = Math.max(1, getWidth());
+            current = Math.min(pageCount - 1, Math.max(0, page));
+            smoothScrollTo(current * w, 0);
+            if (dotsRow != null) for (int i = 0; i < dotsRow.getChildCount(); i++) dotsRow.getChildAt(i).setAlpha(i == current ? 1f : 0.35f);
+        }
+
+        @Override public void fling(int velocityX) {
+            flung = true;
+            int w = Math.max(1, getWidth());
+            int near = Math.round(getScrollX() / (float) w);
+            if (Math.abs(velocityX) > 250) goTo(velocityX > 0 ? Math.max(near, current) + (near == current ? 1 : 0) : Math.min(near, current) - (near == current ? 1 : 0));
+            else goTo(near);
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) { downX = ev.getX(); downY = ev.getY(); }
+            else if (ev.getActionMasked() == MotionEvent.ACTION_MOVE && getParent() != null) {
+                float dx = Math.abs(ev.getX() - downX), dy = Math.abs(ev.getY() - downY);
+                if (dx > dy * 1.2f && dx > 12) getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            int a = ev.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) { flung = false; current = Math.round(getScrollX() / (float) Math.max(1, getWidth())); }
+            boolean r = super.onTouchEvent(ev);
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && !flung) {
+                goTo(Math.round(getScrollX() / (float) Math.max(1, getWidth())));
+                return true;
+            }
+            return r;
+        }
+    }
+}
