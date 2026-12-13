@@ -6,8 +6,8 @@ android {
         applicationId 'com.qsport.oneui6qs'
         minSdk 28
         targetSdk 34
-        versionCode 2026121402
-        versionName '4.5.0'
+        versionCode 2026121403
+        versionName '4.5.1'
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

@@ -32,6 +32,7 @@ final class GridConfig {
     final Set<String> hidden = new LinkedHashSet<>();
     int cols = DEF_COLS;
     int rows = DEF_ROWS;
+    boolean androidBlur;
 
     interface Key<T> { String spec(T item); }
 
@@ -45,6 +46,7 @@ final class GridConfig {
             JSONArray hidden = o.optJSONArray("hidden");
             if (hidden != null) for (int i = 0; i < hidden.length(); i++) c.hidden.add(hidden.getString(i));
             c.cols = clamp(o.optInt("cols", DEF_COLS), MIN_COLS, MAX_COLS);
+            c.androidBlur = o.optBoolean("androidBlur");
             c.rows = clamp(o.optInt("rows", DEF_ROWS), MIN_ROWS, MAX_ROWS);
         } catch (Throwable ignored) { }
         return c;
@@ -57,6 +59,7 @@ final class GridConfig {
             o.put("hidden", new JSONArray(hidden));
             o.put("cols", cols);
             o.put("rows", rows);
+            o.put("androidBlur", androidBlur);
             return o.toString();
         } catch (Throwable t) { return "{}"; }
     }

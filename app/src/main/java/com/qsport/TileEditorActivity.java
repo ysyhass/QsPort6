@@ -89,16 +89,6 @@ public class TileEditorActivity extends Activity {
         super.onCreate(b);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        getWindow().setBackgroundDrawable(new ColorDrawable(0x33000000));
-        if (Build.VERSION.SDK_INT >= 31) {
-            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-            android.view.WindowManager.LayoutParams wl = getWindow().getAttributes();
-            wl.setBlurBehindRadius(100);
-            getWindow().setAttributes(wl);
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            try { getWindow().setBackgroundBlurRadius(90); } catch (Throwable ignored) { }
-        }
         blurWindow();
         prefs = getSharedPreferences(GridConfig.PREFS, MODE_PRIVATE);
         load();
@@ -327,23 +317,28 @@ public class TileEditorActivity extends Activity {
         return t;
     }
 
-    /** Blurs the whole window like the quick settings shade; a darker dim is used if the phone allows no blur. */
+    /** Same blur as the quick settings panel (Samsung), or Android blur if chosen in the app. */
     private void blurWindow() {
-        boolean blur = false;
-        if (Build.VERSION.SDK_INT >= 31) blur = getWindowManager().isCrossWindowBlurEnabled();
-        View decor = getWindow().getDecorView();
-        try {
-            Class<?> builder = Class.forName("android.view.SemBlurInfo$Builder");
-            Object b = builder.getConstructor(int.class).newInstance(0); // window blur
-            builder.getMethod("setRadius", int.class).invoke(b, 150);
-            builder.getMethod("setBackgroundColor", int.class).invoke(b, 0x59000000);
-            Object info = builder.getMethod("build").invoke(b);
-            View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(decor, info);
-            blur = true;
-        } catch (Throwable t) {
-            android.util.Log.i("QsPort", "Samsung blur unavailable: " + t);
+        SharedPreferences p = getSharedPreferences(GridConfig.PREFS, MODE_PRIVATE);
+        boolean dim = false;
+        if (GridConfig.load(p).androidBlur) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                android.view.WindowManager.LayoutParams wl = getWindow().getAttributes();
+                wl.setBlurBehindRadius(100);
+                getWindow().setAttributes(wl);
+                getWindow().setBackgroundBlurRadius(100);
+                dim = !getWindowManager().isCrossWindowBlurEnabled();
+            } else {
+                dim = true;
+            }
+            getWindow().setBackgroundDrawable(new ColorDrawable(dim ? 0xD9101014 : 0x40000000));
+        } else {
+            getWindow().setBackgroundDrawable(new ColorDrawable(0x00000000));
+            if (!BlurBridge.applySamsungBlur(getWindow().getDecorView(), p.getString("blur", ""))) {
+                getWindow().setBackgroundDrawable(new ColorDrawable(0xD9101014));
+            }
         }
-        getWindow().setBackgroundDrawable(new ColorDrawable(blur ? 0x59000000 : 0xD9101014));
     }
 
     /** Sizes taken from the quick settings panel on a 1080px wide screen, scaled to this one. */

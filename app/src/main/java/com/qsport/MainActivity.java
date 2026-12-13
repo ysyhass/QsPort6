@@ -84,6 +84,29 @@ public class MainActivity extends Activity {
         info.addView(ib);
         root.addView(info, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16, 26));
 
+        // ---- blur type ----
+        LinearLayout blur = Ui.card(this, Ui.CARD, 20, 20);
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setText("Use Android blur");
+        sw.setTextSize(18);
+        sw.setTextColor(Ui.WHITE);
+        final SharedPreferences bp = getSharedPreferences(GridConfig.PREFS, MODE_PRIVATE);
+        sw.setChecked(GridConfig.load(bp).androidBlur);
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                GridConfig c = GridConfig.load(bp);
+                c.androidBlur = on;
+                c.save(bp);
+                getContentResolver().notifyChange(GridConfig.URI, null);
+            }
+        });
+        TextView bt = Ui.text(this, "Sometimes Android blur looks better than Samsung’s. This changes the blur behind quick settings, "
+                + "notifications and the tile editor. Pull the panel down again to see it.", 13, Ui.MUTED);
+        bt.setPadding(0, dp(8), 0, 0);
+        blur.addView(sw);
+        blur.addView(bt);
+        root.addView(blur, Ui.lp(this, Ui.MATCH, Ui.WRAP, 0, 26));
+
         // ---- getting started ----
         root.addView(Ui.label(this, "GETTING STARTED"), Ui.lp(this, Ui.WRAP, Ui.WRAP, 0, 14));
         addStep(root, "01", "Enable the module", "Turn on QSPort6 in LSPosed (recommended) or Vector.");

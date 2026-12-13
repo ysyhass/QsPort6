@@ -38,6 +38,12 @@ public class ConfigProvider extends ContentProvider {
             }
             return out;
         }
+        if ("publishBlur".equals(method) && extras != null) {
+            if ("com.android.systemui".equals(getCallingPackage())) {
+                prefs().edit().putString("blur", extras.getString("blur", "")).apply();
+            }
+            return out;
+        }
         return super.call(method, arg, extras);
     }
 

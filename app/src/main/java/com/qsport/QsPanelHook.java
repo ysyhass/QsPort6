@@ -100,6 +100,8 @@ final class QsPanelHook {
                 });
             } catch (Throwable t) { LegacyPanel.log("panel width hook failed: " + t); }
 
+            BlurBridge.install(cl);
+
             try {
                 // One UI's own "Device control | Media output" bar, forced on under the brightness slider
                 Class<?> mediaBar = cl.loadClass("com.android.systemui.qs.bar.MediaDevicesBar");
