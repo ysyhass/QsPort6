@@ -46,6 +46,7 @@ final class Config {
     static final int CARD_RADIUS_DP = 28;
     static final int WIDE_TILE_RADIUS_DP = 26;
     static final int CARD_GAP_DP = 16;
+    static final int GRID_CELL_MIN_DP = 72;            // smallest tile cell when portrait has to fit more rows
     static final int GRID_CELL_HEIGHT_DP = 86;
     static final int GRID_ROW_MARGIN_DP = 10;
     static final int BOTTOM_PADDING_DP = 48;

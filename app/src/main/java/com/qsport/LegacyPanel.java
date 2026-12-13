@@ -91,6 +91,12 @@ final class LegacyPanel {
         try { attach(); lastCount = tileCount(); } catch (Throwable t) { log("rebuild failed: " + t); }
     }};
     private boolean editing;
+    private int cellShrink, builtRows;
+    private boolean portraitOverflow, iconsHidden;
+    private View fitBody;
+    private String capKey;
+    private LinearLayout floatIcons;
+    private boolean shifted;
     private int builtOrientation;
 
     void setController(Object c) { controller = c; }
@@ -125,7 +131,7 @@ final class LegacyPanel {
         alive = true;
         if (clockSizer == null) {
             clockSizer = new ViewTreeObserver.OnPreDrawListener() {
-                @Override public boolean onPreDraw() { matchClockToDate(); return true; }
+                @Override public boolean onPreDraw() { matchClockToDate(); landscapeHeader(); fitPortrait(); fadeIcons(); return true; }
             };
             root.getViewTreeObserver().addOnPreDrawListener(clockSizer);
         }
@@ -161,6 +167,115 @@ final class LegacyPanel {
         alive = false;
         if (clockSizer != null) { try { root.getViewTreeObserver().removeOnPreDrawListener(clockSizer); } catch (Throwable ignored) { } clockSizer = null; }
         detachViews();
+        shiftHeader("carrier_group", 0);
+        shiftHeader("shade_header_system_icons", 0);
+    }
+
+    /** Portrait: makes the chosen number of rows fit by trimming the bottom gap first, then the tile cells. */
+    private void fitPortrait() {
+        try {
+            if (ctx.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) return;
+            if (builtRows >= 4 || fitBody == null || fitBody.getHeight() == 0 || fitBody.isLayoutRequested() || !panelOnScreen()) return;
+            android.util.DisplayMetrics real = new android.util.DisplayMetrics();
+            ((android.view.WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(real);
+            android.view.WindowInsets in = root.getRootWindowInsets();
+            int nav = in == null ? 0 : in.getStableInsetBottom();
+            int header = iconRow == null || iconRow.getVisibility() == View.GONE ? 0 : iconRow.getHeight();
+            int over = fitBody.getHeight() - (real.heightPixels - nav - panelView.getPaddingTop() - header);
+            if (over <= 0) return;
+            if (fitBody.getPaddingBottom() > dp(12)) {
+                fitBody.setPadding(0, 0, 0, Math.max(dp(12), fitBody.getPaddingBottom() - over));
+                return;
+            }
+            int next = Math.min(dp(Config.GRID_CELL_HEIGHT_DP - Config.GRID_CELL_MIN_DP), cellShrink + (over + builtRows - 1) / builtRows);
+            if (next > cellShrink) {
+                cellShrink = next;
+                log("shrinking tile rows by " + next + "px to fit " + builtRows + " rows");
+                uiHandler.removeCallbacks(rebuildNow);
+                uiHandler.post(rebuildNow);
+            } else {
+                portraitOverflow = true; // cannot shrink further: scrolling beats cards that cannot be reached
+            }
+        } catch (Throwable t) { log("fit " + t); }
+    }
+
+    /** Fades the three header buttons out while scrolled cards reach them, and back in once they are clear. */
+    private void fadeIcons() {
+        try {
+            LinearLayout row = floatIcons != null ? floatIcons : iconRow;
+            if (row == null || fitBody == null || row.getChildCount() == 0 || !(fitBody.getParent() instanceof View)) return;
+            View button = row.getChildAt(0);
+            int[] at = new int[2];
+            button.getLocationOnScreen(at);
+            int bottom = at[1] + button.getHeight();
+            fitBody.getLocationOnScreen(at);
+            boolean hide = ((View) fitBody.getParent()).getScrollY() > 0 && at[1] < bottom;
+            if (hide == iconsHidden) return;
+            iconsHidden = hide;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View v = row.getChildAt(i);
+                v.setEnabled(!hide);
+                v.setClickable(!hide);
+                v.animate().alpha(hide ? 0f : 1f).setDuration(150).start();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private View windowView(String id) {
+        return root.getRootView().findViewById(ctx.getResources().getIdentifier(id, "id", PKG));
+    }
+
+    private void shiftHeader(String id, float x) {
+        View v = windowView(id);
+        if (v != null && v.getTranslationX() != x) v.setTranslationX(x);
+    }
+
+    private boolean panelOnScreen() {
+        if (panelView == null || !panelView.isShown()) return false;
+        float alpha = 1f;
+        for (Object p = panelView; p instanceof View; p = ((View) p).getParent()) alpha *= ((View) p).getAlpha();
+        android.graphics.Rect seen = new android.graphics.Rect();
+        return alpha > 0.5f && panelView.getGlobalVisibleRect(seen) && seen.width() > panelView.getWidth() / 2;
+    }
+
+    /** Landscape: keeps carrier and battery inside the side margins and puts the three buttons right of the battery. */
+    private void landscapeHeader() {
+        try {
+            Resources r = ctx.getResources();
+            boolean land = r.getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+            View carrier = windowView("carrier_group"), sys = windowView("shade_header_system_icons");
+            if (!land) {
+                if (shifted) { shiftHeader("carrier_group", 0); shiftHeader("shade_header_system_icons", 0); shifted = false; }
+                if (floatIcons != null) floatIcons.setVisibility(View.GONE);
+                return;
+            }
+            int screen = r.getDisplayMetrics().widthPixels;
+            int side = Math.round(screen * Config.LAND_SIDE_FRACTION);
+            boolean buttons = floatIcons != null && sys != null && panelOnScreen();
+            int[] at = new int[2];
+            if (carrier != null) {
+                carrier.getLocationOnScreen(at);
+                shiftHeader("carrier_group", Math.max(0, side - (at[0] - carrier.getTranslationX())));
+                shifted = true;
+            }
+            if (sys != null) {
+                sys.getLocationOnScreen(at);
+                float right = at[0] - sys.getTranslationX() + sys.getWidth();
+                int reserve = buttons ? floatIcons.getWidth() + dp(12) : 0;
+                shiftHeader("shade_header_system_icons", -Math.max(0, right - (screen - side)) - reserve);
+                shifted = true;
+            }
+            if (floatIcons == null) return;
+            floatIcons.setVisibility(buttons ? View.VISIBLE : View.INVISIBLE);
+            if (!buttons) return;
+            sys.getLocationOnScreen(at);
+            int[] win = new int[2];
+            root.getRootView().getLocationOnScreen(win);
+            float x = screen - side - floatIcons.getWidth() - win[0];
+            float y = at[1] + (sys.getHeight() - floatIcons.getHeight()) / 2f - win[1];
+            if (floatIcons.getTranslationX() != x) floatIcons.setTranslationX(x);
+            if (floatIcons.getTranslationY() != y) floatIcons.setTranslationY(y);
+        } catch (Throwable ignored) { }
     }
 
     private ViewTreeObserver.OnPreDrawListener clockSizer;
@@ -236,7 +351,11 @@ final class LegacyPanel {
         }, true);
         final boolean land = ctx.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         builtOrientation = ctx.getResources().getConfiguration().orientation;
+        final String key = cfg.rows + "/" + ctx.getResources().getDisplayMetrics().heightPixels;
+        if (!key.equals(capKey)) { capKey = key; cellShrink = 0; portraitOverflow = false; }
         final int cols = land ? Config.LAND_COLUMNS : cfg.cols, rows = land ? 1 : cfg.rows;
+        builtRows = rows;
+        iconsHidden = false;
 
         // ---- layout ----
         final int side = land ? Math.round(ctx.getResources().getDisplayMetrics().widthPixels * Config.LAND_SIDE_FRACTION)
@@ -255,6 +374,7 @@ final class LegacyPanel {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setClipChildren(false);
         body.setPadding(0, 0, 0, dp(land ? 12 : Config.BOTTOM_PADDING_DP));
+        fitBody = body;
         PanelScroll scroll = new PanelScroll(ctx, col);
         scroll.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -273,7 +393,7 @@ final class LegacyPanel {
         pager = new Pager(ctx);
         LinearLayout pages = new LinearLayout(ctx);
         pages.setOrientation(LinearLayout.HORIZONTAL);
-        final int gridH = dp(Config.GRID_CELL_HEIGHT_DP * rows + Config.GRID_ROW_MARGIN_DP * (rows + 1));
+        final int gridH = dp(Config.GRID_CELL_HEIGHT_DP * rows + Config.GRID_ROW_MARGIN_DP * (rows + 1)) - cellShrink * rows;
         pager.addView(pages, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, gridH));
         card1.addView(pager, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, gridH));
         dots = new LinearLayout(ctx);
@@ -359,6 +479,15 @@ final class LegacyPanel {
         if (bottomRow != null) body.addView(bottomRow, lp(side, Config.CARD_GAP_DP, side, 0));
 
         root.setVisibility(View.VISIBLE);
+        View win = root.getRootView();
+        if (land && win instanceof FrameLayout && windowView("shade_header_system_icons") != null) {
+            floatIcons = buildIconRow(0);
+            floatIcons.setPadding(0, 0, 0, 0);
+            for (int i = 0; i < floatIcons.getChildCount(); i++) floatIcons.getChildAt(i).setTranslationY(0);
+            floatIcons.setVisibility(View.INVISIBLE);
+            ((FrameLayout) win).addView(floatIcons, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+            iconRow.setVisibility(View.GONE);
+        }
         root.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         panelView = col;
         trackHeader(col);
@@ -488,11 +617,14 @@ final class LegacyPanel {
         p.attachNative(nv);
         Updater up = new Updater() { @Override public void apply(Object s) {
             p.update(s);
+            try { p.hasMenu = s.getClass().getField("handlesLongClick").getBoolean(s); } catch (Throwable ignored) { }
             try { nvState.invoke(nv, s); } catch (Throwable ignored) { }
         }};
         register(tile, p, up, callbackCls, addCallback);
         p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            if (!p.nativeClick(false)) invoke(mClick, tile, v);
+            // wide tiles: the icon toggles, the rest of the pill opens the menu when the tile has one
+            boolean menu = p.opensMenu();
+            if (!p.nativeClick(menu)) invoke(menu ? mLongClick : mClick, tile, v);
         }});
         p.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) {
             if (!p.nativeClick(true)) invoke(mLongClick, tile, v);
@@ -589,6 +721,8 @@ final class LegacyPanel {
     // ---------------- teardown ----------------
 
     private void detachViews() {
+        if (floatIcons != null && floatIcons.getParent() instanceof ViewGroup) ((ViewGroup) floatIcons.getParent()).removeView(floatIcons);
+        floatIcons = null;
         try {
             Class<?> qsTile = cl.loadClass("com.android.systemui.plugins.qs.QSTile");
             Class<?> callbackCls = cl.loadClass("com.android.systemui.plugins.qs.QSTile$Callback");
@@ -1086,6 +1220,19 @@ final class LegacyPanel {
 
         private View nativeView;
         private View nativeIconFrame;
+        private float downX = -1;
+        private boolean hasMenu = true;
+
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) downX = ev.getX();
+            return super.dispatchTouchEvent(ev);
+        }
+
+        boolean opensMenu() {
+            float x = downX;
+            downX = -1; // accessibility and keyboard clicks have no touch position: toggle
+            return wide && hasMenu && x >= 0 && (x < circle.getLeft() - dp(10) || x > circle.getRight() + dp(6));
+        }
 
         void attachNative(View nv) {
             nativeView = nv;
@@ -1171,7 +1318,7 @@ final class LegacyPanel {
         @Override protected void onMeasure(int wSpec, int hSpec) {
             int w = MeasureSpec.getSize(wSpec);
             cellW = dp(Config.A_TILE_WIDTH_DP);
-            cellH = dp(Config.GRID_CELL_HEIGHT_DP);
+            cellH = dp(Config.GRID_CELL_HEIGHT_DP) - cellShrink;
             if (w > 0 && cellW * cols > w) cellW = w / cols; // narrow screen: every column gets an equal share
             marginV = Math.max(0, (height - cellH * rows) / (rows + 1));
             marginH = Math.max(0, (w - cellW * cols) / (cols + 1));
@@ -1269,11 +1416,24 @@ final class LegacyPanel {
             int navBar = 0;
             android.view.WindowInsets in = getRootWindowInsets();
             if (in != null) navBar = in.getStableInsetBottom();
-            int header = iconRow == null ? dp(40) : Math.max(dp(40), iconRow.getMeasuredHeight());
-            int max = getResources().getDisplayMetrics().heightPixels - column.getPaddingTop() - header - navBar;
+            int header = iconRow == null ? dp(40) : iconRow.getVisibility() == GONE ? 0 : Math.max(dp(40), iconRow.getMeasuredHeight());
+            android.util.DisplayMetrics real = new android.util.DisplayMetrics();
+            ((android.view.WindowManager) getContext().getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(real);
+            int max = real.heightPixels - column.getPaddingTop() - header - navBar;
             if (MeasureSpec.getMode(hSpec) != MeasureSpec.UNSPECIFIED) max = Math.min(max, MeasureSpec.getSize(hSpec));
             super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(Math.max(0, max), MeasureSpec.AT_MOST));
         }
+
+        // portrait never scrolls: if the cards do not fit, show one tile row less (more pages) instead
+        private boolean portrait() {
+            return builtRows < 4 && !portraitOverflow && getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return !portrait() && super.onInterceptTouchEvent(ev); }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) { return !portrait() && super.onTouchEvent(ev); }
+
+        @Override public boolean canScrollVertically(int direction) { return !portrait() && super.canScrollVertically(direction); }
 
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             // keep the shade from stealing drags that should scroll the panel
@@ -1306,12 +1466,24 @@ final class LegacyPanel {
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             super.onSizeChanged(w, h, ow, oh);
+            post(new Runnable() { @Override public void run() { scrollTo(current * getWidth(), 0); } });
+        }
+
+        /** Every page is exactly as wide as the pager, set before measuring so a rotation cannot leave a stale width. */
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int width = MeasureSpec.getSize(wSpec);
             ViewGroup pages = (ViewGroup) getChildAt(0);
-            if (pages == null) return;
-            for (int i = 0; i < pages.getChildCount(); i++) {
-                ViewGroup.LayoutParams lp = pages.getChildAt(i).getLayoutParams();
-                if (lp.width != w) { lp.width = w; pages.getChildAt(i).setLayoutParams(lp); }
+            if (pages != null && width > 0) {
+                for (int i = 0; i < pages.getChildCount(); i++) {
+                    View page = pages.getChildAt(i);
+                    if (page.getLayoutParams().width != width) {
+                        page.getLayoutParams().width = width;
+                        page.forceLayout();
+                        pages.forceLayout();
+                    }
+                }
             }
+            super.onMeasure(wSpec, hSpec);
         }
 
         private void goTo(int page) {

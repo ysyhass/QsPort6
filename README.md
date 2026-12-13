@@ -46,6 +46,12 @@ One UI 6 separate-mode panel:
   exists in the Compose panel, so the Compose panel is shown until the shade closes
 - if the tiles never load or anything fails, the original Compose panel is left untouched
 
+## Orientation and updates
+
+- Portrait scrolls only with 4 tile rows. With fewer rows, spacing tightens so they fit.
+- Landscape uses one row of tiles, can scroll, and puts edit, power and settings next to the battery icons.
+- The app tells you when a newer GitHub release is available.
+
 ## Configuration (`app/src/main/java/com/qsport/Config.java`, rebuild after changing)
 - `APPLY_DIMENS / APPLY_COLORS / APPLY_DRAWABLES` resource layer switches
 - `USE_LEGACY_PANEL` turn the custom panel off to get B's Compose panel back
@@ -67,6 +73,6 @@ LSPosed log lines start with `[QsPort]`:
 - Only the QS panel is ported. The header, media player, detail panels and the QQS row are B's.
 - The brightness detail (dots menu) is opened by SystemUI's own bar. It may rely on the Compose panel and not show everything when the Compose panel is skipped.
 - The fallback slider (only used if the stock bar fails) writes `screen_brightness` (0-255) directly and its dots open Display settings.
-- Layout is tuned for 1080x2340 phones in portrait. Tablets, fold and landscape are not handled.
+- Layout is tuned for 1080x2340 phones. Tablets and folds are not handled.
 - Resources with orientation / size / language variants are left as B's.
 - Debloated or modified SystemUI builds may lack some tiles or classes. The module logs and falls back where it can.

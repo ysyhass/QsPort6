@@ -1,5 +1,25 @@
 # QSPort6 Changelog
 
+## v4.4.3
+
+### Added
+- App icon
+
+### Changed
+- The panel only scrolls in landscape. In portrait, spacing tightens so the chosen number of rows fits
+- Landscape: edit, power and settings buttons sit to the right of the battery icons
+
+### Fixed
+- Tile pages sometimes showing only two columns
+- Carrier name and battery icons cut off in landscape
+- Tile rows stuck at 2 regardless of the tile editor setting
+
+- 4 tile rows now scroll in portrait instead of being squeezed
+- The top buttons fade out while scrolled cards reach them
+
+### Wide tiles
+- Tap the icon to toggle, tap the rest of the tile to open its menu (toggles if it has none), long press anywhere for the menu
+
 ## v4.4.2
 
 ### Changed
