@@ -26,6 +26,14 @@ final class QsPanelHook {
 
     private static volatile Object[] brightnessBarArgs;
     private static volatile Class<?> brightnessBarCls;
+    private static volatile java.lang.ref.WeakReference<Object> stockBar;
+    private static volatile boolean creatingCopy;
+
+    /** The notification panel's own BrightnessBar (never one of our copies), or null. */
+    static Object stockBrightnessBar() {
+        java.lang.ref.WeakReference<Object> r = stockBar;
+        return r == null ? null : r.get();
+    }
 
     /**
      * Creates a second instance of SystemUI's own notification-panel BrightnessBar (Samsung slider + dots menu),
@@ -35,7 +43,9 @@ final class QsPanelHook {
         Object[] args = brightnessBarArgs;
         Class<?> c = brightnessBarCls;
         if (args == null || c == null) throw new IllegalStateException("BrightnessBar arguments not captured");
-        return c.getConstructors()[0].newInstance(args);
+        creatingCopy = true;
+        try { return c.getConstructors()[0].newInstance(args); }
+        finally { creatingCopy = false; }
     }
 
     private static volatile Object sceneViewModel;
@@ -76,9 +86,27 @@ final class QsPanelHook {
             } catch (Throwable t) { LegacyPanel.log("split helper hook failed: " + t); }
 
             try {
+                // One UI's own "Device control | Media output" bar, forced on under the brightness slider
+                Class<?> mediaBar = cl.loadClass("com.android.systemui.qs.bar.MediaDevicesBar");
+                XposedBridge.hookAllMethods(mediaBar, "updateBarVisibility", new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam param) {
+                        XposedHelpers.setBooleanField(param.thisObject, "mIsAllowedOnPanel", true);
+                        XposedHelpers.setBooleanField(param.thisObject, "mIsAllowedOnTop", true);
+                    }
+                });
+                XposedBridge.hookAllMethods(mediaBar, "inflateViews", new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        try { XposedHelpers.callMethod(param.thisObject, "updateBarVisibility"); }
+                        catch (Throwable t) { LegacyPanel.log("media devices bar: " + t); }
+                    }
+                });
+            } catch (Throwable t) { LegacyPanel.log("media devices bar hook failed: " + t); }
+
+            try {
                 final Class<?> barCls = cl.loadClass("com.android.systemui.qs.bar.BrightnessBar");
                 XposedBridge.hookAllConstructors(barCls, new XC_MethodHook() {
                     @Override protected void afterHookedMethod(MethodHookParam param) {
+                        if (!creatingCopy) stockBar = new java.lang.ref.WeakReference<>(param.thisObject);
                         if (brightnessBarArgs == null) { brightnessBarArgs = param.args.clone(); brightnessBarCls = barCls; }
                     }
                 });

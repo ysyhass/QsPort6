@@ -91,6 +91,7 @@ final class LegacyPanel {
         try { attach(); lastCount = tileCount(); } catch (Throwable t) { log("rebuild failed: " + t); }
     }};
     private boolean editing;
+    private int builtOrientation;
 
     void setController(Object c) { controller = c; }
     private boolean alive;
@@ -122,6 +123,12 @@ final class LegacyPanel {
     /** Builds the panel as soon as SystemUI's tiles are loaded, rebuilds when their count changes. */
     void start(final Runnable giveUp) {
         alive = true;
+        if (clockSizer == null) {
+            clockSizer = new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() { matchClockToDate(); return true; }
+            };
+            root.getViewTreeObserver().addOnPreDrawListener(clockSizer);
+        }
         uiHandler.post(new Runnable() {
             @Override public void run() {
                 if (!alive) return;
@@ -150,7 +157,27 @@ final class LegacyPanel {
         });
     }
 
-    void stop() { alive = false; detachViews(); }
+    void stop() {
+        alive = false;
+        if (clockSizer != null) { try { root.getViewTreeObserver().removeOnPreDrawListener(clockSizer); } catch (Throwable ignored) { } clockSizer = null; }
+        detachViews();
+    }
+
+    private ViewTreeObserver.OnPreDrawListener clockSizer;
+
+    /** One UI 6 header: the time is the same size as the date. */
+    private void matchClockToDate() {
+        try {
+            Resources r = ctx.getResources();
+            View header = root.getRootView().findViewById(r.getIdentifier("quick_qs_date_buttons", "id", PKG));
+            if (header == null) return;
+            View clock = header.findViewById(r.getIdentifier("header_clock", "id", PKG));
+            View date = header.findViewById(r.getIdentifier("header_date", "id", PKG));
+            if (!(clock instanceof TextView) || !(date instanceof TextView)) return;
+            float size = ((TextView) date).getTextSize();
+            if (size > 0 && ((TextView) clock).getTextSize() != size) ((TextView) clock).setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+        } catch (Throwable ignored) { }
+    }
 
     // ---------------- build ----------------
 
@@ -202,22 +229,39 @@ final class LegacyPanel {
         pool = cfg.arrange(pool, new GridConfig.Key<Object>() {
             @Override public String spec(Object t) { try { return String.valueOf(getSpec.invoke(t)); } catch (Throwable e) { return ""; } }
         }, true);
-        final int cols = cfg.cols, rows = cfg.rows;
+        final boolean land = ctx.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        builtOrientation = ctx.getResources().getConfiguration().orientation;
+        final int cols = land ? Config.LAND_COLUMNS : cfg.cols, rows = land ? 1 : cfg.rows;
 
         // ---- layout ----
-        final int side = dp(Config.SIDE_MARGIN_DP);
+        final int side = land ? Math.round(ctx.getResources().getDisplayMetrics().widthPixels * Config.LAND_SIDE_FRACTION)
+                : dp(Config.SIDE_MARGIN_DP);
         LinearLayout col = new SwipeCol(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setClipChildren(false);
         col.setClipToPadding(false);
-        col.setPadding(0, dp(Config.PANEL_TOP_PADDING_DP), 0, dp(Config.BOTTOM_PADDING_DP));
+        col.setPadding(0, dp(Config.PANEL_TOP_PADDING_DP), 0, 0);
 
-        iconRow = buildIconRow();
+        iconRow = buildIconRow(side);
         col.addView(iconRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        // everything below the header row scrolls
+        final LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setClipChildren(false);
+        body.setPadding(0, 0, 0, dp(land ? 12 : Config.BOTTOM_PADDING_DP));
+        PanelScroll scroll = new PanelScroll(ctx, col);
+        scroll.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        ((SwipeCol) col).scroll = scroll;
+        if (land) { // One UI 6 landscape: all four wide tiles in one row at the top
+            top = new Object[]{top[0], top[1], bottom[0], bottom[1]};
+            bottom = new Object[bottom.length];
+        }
 
         // wide tiles (top)
         LinearLayout topRow = wideRow(top, true, addCallback, setListening, getState, refresh);
-        if (topRow != null) col.addView(topRow, lp(side, 6, side, 0));
+        if (topRow != null) body.addView(topRow, lp(side, 6, side, 0));
 
         // card 1: paged grid
         LinearLayout card1 = card();
@@ -263,11 +307,12 @@ final class LegacyPanel {
         dots.setVisibility(pageCount > 1 ? View.VISIBLE : View.INVISIBLE);
         pager.setPages(pageCount, dots);
         LinearLayout.LayoutParams c1 = lp(side, Config.CARD_GAP_DP, side, 0);
-        col.addView(card1, c1);
+        body.addView(card1, c1);
 
         // card 2: brightness + mini tiles
         LinearLayout card2 = card();
         card2.setPadding(0, dp(12), 0, dp(12));
+        if (land) { card2.setOrientation(LinearLayout.HORIZONTAL); card2.setGravity(Gravity.CENTER_VERTICAL); }
         View bright;
         boolean nativeBar = true;
         try {
@@ -278,11 +323,12 @@ final class LegacyPanel {
             bright = buildBrightness();
         }
         brightnessWrap = bright;
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(land ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
                 nativeBar ? nativeBarHeight : dp(Config.A_BRIGHTNESS_HEIGHT_DP));
         // the stock bar resets its own side padding to 0, so the margin comes from here (same 20dp as the mini tiles row)
         int sideMargin = dp(nativeBar ? 20 : 16);
         blp.leftMargin = sideMargin; blp.rightMargin = sideMargin;
+        if (land) { blp.weight = 1f; blp.rightMargin = dp(8); }
         card2.addView(bright, blp);
         LinearLayout miniRow = new LinearLayout(ctx);
         miniRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -295,16 +341,17 @@ final class LegacyPanel {
             miniRow.addView(p, new LinearLayout.LayoutParams(0, dp(46), miniWeight(t)));
         }
         if (anyMini) {
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-            mlp.topMargin = dp(10);
-            mlp.leftMargin = dp(20); mlp.rightMargin = dp(20);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(land ? 0 : ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+            mlp.topMargin = land ? 0 : dp(10);
+            mlp.leftMargin = land ? dp(8) : dp(20); mlp.rightMargin = dp(land ? 12 : 20);
+            if (land) mlp.weight = 1.1f;
             card2.addView(miniRow, mlp);
         }
-        col.addView(card2, lp(side, Config.CARD_GAP_DP, side, 0));
+        body.addView(card2, lp(side, Config.CARD_GAP_DP, side, 0));
 
         // wide tiles (bottom)
         LinearLayout bottomRow = wideRow(bottom, true, addCallback, setListening, getState, refresh);
-        if (bottomRow != null) col.addView(bottomRow, lp(side, Config.CARD_GAP_DP, side, 0));
+        if (bottomRow != null) body.addView(bottomRow, lp(side, Config.CARD_GAP_DP, side, 0));
 
         root.setVisibility(View.VISIBLE);
         root.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -361,8 +408,50 @@ final class LegacyPanel {
         try { c.getMethod("setExpanded", boolean.class).invoke(bar, true); } catch (Throwable ignored) { }
         try { c.getMethod("setListening", boolean.class).invoke(bar, true); } catch (Throwable t) { log("bar listening " + t); }
         brightnessBar = bar;
+        matchSliderThickness(bar, rootView);
         nativeBarHeight = dimen("sec_brightness_height", 44);
         return rootView;
+    }
+
+    private static View sliderOf(Object bar) throws Exception {
+        Object ctl = findField(bar.getClass(), "mSecBrightnessSliderController").get(bar);
+        Object view = findField(ctl.getClass(), "view").get(ctl);
+        Object sec = findField(view.getClass(), "mSecBrightnessSliderView").get(view);
+        return (View) sec.getClass().getMethod("getSlider").invoke(sec);
+    }
+
+    /** Makes our copy's track as thin as the notification panel's. Re-applied because SystemUI can reset it. */
+    private void matchSliderThickness(Object copy, View rootView) {
+        try {
+            final android.widget.ProgressBar slider = (android.widget.ProgressBar) sliderOf(copy);
+            rootView.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+                private boolean logged;
+                @Override public boolean onPreDraw() {
+                    if (slider.getHeight() == 0) return true;
+                    int current = slider.getMaxHeight();
+                    int stock = 0;
+                    try {
+                        Object bar = QsPanelHook.stockBrightnessBar();
+                        if (bar != null) stock = ((android.widget.ProgressBar) sliderOf(bar)).getMaxHeight();
+                    } catch (Throwable ignored) { }
+                    int fallback = dp(Config.BRIGHTNESS_TRACK_DP);
+                    boolean useStock = stock > 0 && stock < dp(Config.A_BRIGHTNESS_HEIGHT_DP);
+                    int target = Math.min((useStock ? stock : fallback) + dp(Config.BRIGHTNESS_TRACK_EXTRA_DP),
+                            dp(Config.A_BRIGHTNESS_HEIGHT_DP));
+                    if (!logged) {
+                        logged = true;
+                        log("slider thickness px: ours=" + current + " stock=" + stock + " using=" + target);
+                    }
+                    if (current == target) return true;
+                    slider.setMaxHeight(target);
+                    // SeekBar only repositions its track on a size change, so force one
+                    int l = slider.getLeft(), t = slider.getTop(), r = slider.getRight(), b = slider.getBottom();
+                    slider.layout(l, t, r, b - 1);
+                    slider.layout(l, t, r, b);
+                    return false;
+                }
+            });
+        } catch (Throwable t) { log("slider thickness: " + t); }
     }
 
     private LinearLayout wideRow(Object[] tiles, boolean wide, Method addCallback, Method setListening, Method getState, Method refresh) throws Exception {
@@ -526,11 +615,12 @@ final class LegacyPanel {
 
     // ---------------- header icons, expansion ----------------
 
-    private LinearLayout buildIconRow() {
+    private LinearLayout buildIconRow(int side) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        row.setPadding(dp(24), 0, dp(Config.SIDE_MARGIN_DP - 4), 0);
+        // right edge of the gear glyph lines up with the right edge of the cards below
+        row.setPadding(dp(24), 0, Math.max(0, side - dp(Config.ICON_GLYPH_INSET_DP)), 0);
         row.addView(icon("tw_ic_ab_edit_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
             Object vm = QsPanelHook.sceneViewModel();
             try {
@@ -1077,6 +1167,7 @@ final class LegacyPanel {
             int w = MeasureSpec.getSize(wSpec);
             cellW = dp(Config.A_TILE_WIDTH_DP);
             cellH = dp(Config.GRID_CELL_HEIGHT_DP);
+            if (w > 0 && cellW * cols > w) cellW = w / cols; // narrow screen: every column gets an equal share
             marginV = Math.max(0, (height - cellH * rows) / (rows + 1));
             marginH = Math.max(0, (w - cellW * cols) / (cols + 1));
             int cw = MeasureSpec.makeMeasureSpec(cellW, MeasureSpec.EXACTLY);
@@ -1104,7 +1195,18 @@ final class LegacyPanel {
         private boolean tracking, taken;
         private final int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
 
+        PanelScroll scroll;
+        private boolean canSwipeUp = true;
+
         SwipeCol(Context c) { super(c); }
+
+        @Override protected void onConfigurationChanged(Configuration cfg) {
+            super.onConfigurationChanged(cfg);
+            if (cfg.orientation != builtOrientation) {
+                uiHandler.removeCallbacks(rebuildNow);
+                uiHandler.post(rebuildNow);
+            }
+        }
 
         private boolean onBrightness(MotionEvent ev) {
             if (brightnessWrap == null) return false;
@@ -1117,7 +1219,10 @@ final class LegacyPanel {
         @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    x0 = ev.getRawX(); y0 = ev.getRawY(); taken = false; tracking = !onBrightness(ev);
+                    x0 = ev.getRawX(); y0 = ev.getRawY(); taken = false;
+                    // swipe up only leaves the panel once it is scrolled to the bottom
+                    canSwipeUp = scroll == null || !scroll.canScrollVertically(1);
+                    tracking = canSwipeUp && !onBrightness(ev);
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (tracking && !taken) {
@@ -1140,6 +1245,40 @@ final class LegacyPanel {
                 return true;
             }
             return super.onTouchEvent(ev);
+        }
+    }
+
+    /** Vertical scroller, limited to the space left on screen below the header row. */
+    private final class PanelScroll extends android.widget.ScrollView {
+        private final View column;
+        private float downY;
+
+        PanelScroll(Context c, View column) {
+            super(c);
+            this.column = column;
+            setVerticalScrollBarEnabled(false);
+            setOverScrollMode(OVER_SCROLL_NEVER);
+        }
+
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int navBar = 0;
+            android.view.WindowInsets in = getRootWindowInsets();
+            if (in != null) navBar = in.getStableInsetBottom();
+            int header = iconRow == null ? dp(40) : Math.max(dp(40), iconRow.getMeasuredHeight());
+            int max = getResources().getDisplayMetrics().heightPixels - column.getPaddingTop() - header - navBar;
+            if (MeasureSpec.getMode(hSpec) != MeasureSpec.UNSPECIFIED) max = Math.min(max, MeasureSpec.getSize(hSpec));
+            super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(Math.max(0, max), MeasureSpec.AT_MOST));
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            // keep the shade from stealing drags that should scroll the panel
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                downY = ev.getY();
+                if (canScrollVertically(1)) getParent().requestDisallowInterceptTouchEvent(true);
+            } else if (ev.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                if (ev.getY() > downY && canScrollVertically(-1)) getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            return super.dispatchTouchEvent(ev);
         }
     }
 

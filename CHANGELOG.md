@@ -1,5 +1,22 @@
 # QSPort6 Changelog
 
+## v4.4
+
+### Added
+- Landscape layout for the quick settings panel, following One UI 6: four wide tiles in one row, one row of 7 small tiles,
+  and the brightness slider beside Eye comfort shield and Dark mode
+- The quick settings panel scrolls vertically in portrait and landscape
+- Device control and Media output buttons below the brightness slider on the notification panel
+
+### Changed
+- Notification panel time is now the same size as the date
+- The three top icons line up with the right edge of the cards
+- Quick settings brightness slider is thinner, matched to the notification panel and then made slightly thicker
+
+### Fixed
+- 5 columns cutting off the last column on narrow screens
+- 4 rows cutting off the bottom cards (the panel now scrolls)
+
 ## v4.32
 
 ### Added

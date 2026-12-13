@@ -27,6 +27,11 @@ final class Config {
     static final int A_PAGED_LAYOUT_HEIGHT_DP = 320;  // paged_tile_layout_height
     static final int A_PAGED_TOP_PADDING_DP = 18;     // paged_tile_bar_top_padding
     static final int A_PAGE_INDICATOR_HEIGHT_DP = 17; // sec_qs_panel_page_indicator_container_height
+    static final int BRIGHTNESS_TRACK_DP = 26;        // used if the notification slider's thickness can't be read
+    static final int BRIGHTNESS_TRACK_EXTRA_DP = 3;   // added on top, raise for a fatter slider
+    static final int LAND_COLUMNS = 7;                // landscape: one row of tiles, like One UI 6
+    static final float LAND_SIDE_FRACTION = 0.09f;    // landscape side margin, share of screen width
+    static final int ICON_GLYPH_INSET_DP = 2;         // empty space inside the header icons
     static final int A_BRIGHTNESS_HEIGHT_DP = 34;     // brightness_slider_height
     static final float A_BRIGHTNESS_SIDE_RATIO = 0.0555f; // qs_brightness_bar_side_padding_ratio
     static final int A_BRIGHTNESS_TOP_DP = 8;         // qs_brightness_margin_top
