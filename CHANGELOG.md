@@ -1,5 +1,10 @@
 # QSPort6 Changelog
 
+## v4.4.1
+
+### Added
+- Update check in the app: shows when a newer GitHub release is available and links to it
+
 ## v4.4
 
 ### Added

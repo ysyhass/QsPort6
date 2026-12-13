@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.format.DateUtils;
 import android.view.Gravity;
@@ -18,6 +19,10 @@ public class MainActivity extends Activity {
 
     private int dp(float v) { return Ui.dp(this, v); }
 
+    private String latestTag;
+    private boolean checking, checkFailed;
+    private LinearLayout updateCard;
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -30,6 +35,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         build(); // refresh the status after coming back from the editor / LSPosed
+        if (latestTag == null) checkForUpdate();
     }
 
     private void build() {
@@ -55,6 +61,9 @@ public class MainActivity extends Activity {
         root.addView(subtitle);
 
         // ---- status ----
+        updateCard = Ui.card(this, Ui.CARD, 20, 20);
+        root.addView(updateCard, Ui.lp(this, Ui.MATCH, Ui.WRAP, 0, 12));
+        showUpdateState();
         addModuleStatus(root);
         addCompatibility(root);
 
@@ -121,6 +130,52 @@ public class MainActivity extends Activity {
         root.addView(footer);
 
         setContentView(scroll);
+    }
+
+    private void checkForUpdate() {
+        if (checking) return;
+        checking = true;
+        checkFailed = false;
+        showUpdateState();
+        UpdateChecker.check(new UpdateChecker.Callback() {
+            @Override public void onResult(String tag) {
+                checking = false;
+                checkFailed = tag == null;
+                if (tag != null) latestTag = tag;
+                showUpdateState();
+            }
+        });
+    }
+
+    private void showUpdateState() {
+        if (updateCard == null) return;
+        updateCard.removeAllViews();
+        final boolean available = latestTag != null && UpdateChecker.isNewer(latestTag, versionName());
+
+        TextView l = Ui.bold(Ui.text(this, "UPDATES", 11, Ui.MUTED));
+        l.setLetterSpacing(0.1f);
+        String heading = checking ? "Checking GitHub…"
+                : available ? latestTag + " is available"
+                : checkFailed ? "Couldn’t check for updates"
+                : "You’re up to date";
+        TextView h = Ui.bold(Ui.text(this, heading, 22, available ? Ui.GREEN : Ui.WHITE));
+        h.setPadding(0, dp(10), 0, dp(4));
+        TextView d = Ui.text(this, "Installed: v" + versionName(), 13, Ui.MUTED);
+        updateCard.addView(l);
+        updateCard.addView(h);
+        updateCard.addView(d);
+        if (checking) return;
+
+        TextView button = Ui.button(this, available ? "Download from GitHub" : "Check again", Ui.ACCENT, Ui.WHITE);
+        button.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            if (!available) { checkForUpdate(); return; }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.LATEST_URL)));
+            } catch (Throwable t) {
+                android.widget.Toast.makeText(MainActivity.this, "No browser found", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }});
+        updateCard.addView(button, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16, 0));
     }
 
     private String versionName() {
