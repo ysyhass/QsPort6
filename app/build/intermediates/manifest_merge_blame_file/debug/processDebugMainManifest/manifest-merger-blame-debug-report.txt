@@ -1,23 +1,23 @@
 1<?xml version="1.0" encoding="utf-8"?>
 2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
 3    package="com.qsport.oneui6qs"
-4    android:versionCode="20261213"
-5    android:versionName="4.3.1" >
+4    android:versionCode="2026121301"
+5    android:versionName="4.3.2" >
 6
 7    <uses-sdk
 8        android:minSdkVersion="28"
 9        android:targetSdkVersion="34" />
 10
 11    <application
-11-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:3:5-17:19
+11-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:3:5-22:19
 12        android:allowBackup="false"
 12-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:5:9-36
 13        android:debuggable="true"
 14        android:extractNativeLibs="false"
 15        android:label="@string/app_name"
 15-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:4:9-41
-16        android:theme="@android:style/Theme.DeviceDefault.DayNight" >
-16-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:6:9-68
+16        android:theme="@android:style/Theme.DeviceDefault.NoActionBar" >
+16-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:6:9-71
 17        <meta-data
 17-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:7:9-71
 18            android:name="xposedmodule"
@@ -25,11 +25,11 @@
 19            android:value="true" />
 19-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:7:48-68
 20        <meta-data
-20-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:9-145
+20-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:9-127
 21            android:name="xposeddescription"
 21-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:20-52
-22            android:value="Gives One UI 9 the One UI 6.x quick settings and notification panel style" />
-22-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:53-142
+22            android:value="QSPort6: the One UI 6 quick settings panel for One UI 9" />
+22-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:8:53-124
 23        <meta-data
 23-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:9:9-73
 24            android:name="xposedminversion"
@@ -43,23 +43,42 @@
 28            android:resource="@array/xposed_scope" />
 28-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:10:47-85
 29
-30        <activity
-30-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:11:9-16:20
-31            android:name="com.qsport.MainActivity"
-31-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:11:19-47
-32            android:exported="true" >
-32-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:11:48-71
-33            <intent-filter>
-33-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:12:13-15:29
-34                <action android:name="android.intent.action.MAIN" />
-34-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:13:17-69
-34-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:13:25-66
-35
-36                <category android:name="android.intent.category.LAUNCHER" />
-36-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:14:17-77
-36-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:14:27-74
-37            </intent-filter>
-38        </activity>
-39    </application>
-40
-41</manifest>
+30        <provider
+30-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:11:9-14:39
+31            android:name="com.qsport.ConfigProvider"
+31-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:12:13-43
+32            android:authorities="com.qsport.oneui6qs.config"
+32-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:13:13-61
+33            android:exported="true" />
+33-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:14:13-36
+34
+35        <activity
+35-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:15:9-114
+36            android:name="com.qsport.TileEditorActivity"
+36-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:15:19-53
+37            android:exported="false"
+37-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:15:87-111
+38            android:label="@string/app_name" />
+38-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:15:54-86
+39        <activity
+39-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:16:9-21:20
+40            android:name="com.qsport.MainActivity"
+40-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:16:19-47
+41            android:exported="true"
+41-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:16:81-104
+42            android:label="@string/app_name" >
+42-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:16:48-80
+43            <intent-filter>
+43-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:17:13-20:29
+44                <action android:name="android.intent.action.MAIN" />
+44-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:18:17-69
+44-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:18:25-66
+45
+46                <category android:name="android.intent.category.LAUNCHER" />
+46-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:19:17-77
+46-->/data/data/com.termux/files/home/QsPort/app/src/main/AndroidManifest.xml:19:27-74
+47            </intent-filter>
+48        </activity>
+49    </application>
+50
+51</manifest>

@@ -24,6 +24,20 @@ final class QsPanelHook {
 
     static Object splitHelper() { return splitHelper; }
 
+    private static volatile Object[] brightnessBarArgs;
+    private static volatile Class<?> brightnessBarCls;
+
+    /**
+     * Creates a second instance of SystemUI's own notification-panel BrightnessBar (Samsung slider + dots menu),
+     * reusing the constructor arguments (singletons / factories) captured from the original one.
+     */
+    static Object newBrightnessBar() throws Exception {
+        Object[] args = brightnessBarArgs;
+        Class<?> c = brightnessBarCls;
+        if (args == null || c == null) throw new IllegalStateException("BrightnessBar arguments not captured");
+        return c.getConstructors()[0].newInstance(args);
+    }
+
     private static volatile Object sceneViewModel;
     static Object sceneViewModel() { return sceneViewModel; }
 
@@ -60,6 +74,15 @@ final class QsPanelHook {
                     @Override protected void afterHookedMethod(MethodHookParam param) { splitHelper = param.thisObject; }
                 });
             } catch (Throwable t) { LegacyPanel.log("split helper hook failed: " + t); }
+
+            try {
+                final Class<?> barCls = cl.loadClass("com.android.systemui.qs.bar.BrightnessBar");
+                XposedBridge.hookAllConstructors(barCls, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        if (brightnessBarArgs == null) { brightnessBarArgs = param.args.clone(); brightnessBarCls = barCls; }
+                    }
+                });
+            } catch (Throwable t) { LegacyPanel.log("brightness bar hook failed: " + t); }
 
             try {
                 Class<?> vmCls = cl.loadClass("com.android.systemui.samsung.quicksetting.ui.panel.QuickSettingSceneViewModel");

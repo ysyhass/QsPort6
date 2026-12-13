@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -13,10 +15,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -30,6 +34,7 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -76,6 +81,15 @@ final class LegacyPanel {
     private String areaSig = "";
     private View brightnessWrap;
     private Object controller;
+    private Object brightnessBar;
+    private int nativeBarHeight;
+    private ContentObserver cfgObserver;
+    private static volatile GridConfig lastCfg = new GridConfig();
+    private final Runnable rebuildNow = new Runnable() { @Override public void run() {
+        if (!alive || editing || panelView == null) return;
+        detachViews();
+        try { attach(); lastCount = tileCount(); } catch (Throwable t) { log("rebuild failed: " + t); }
+    }};
     private boolean editing;
 
     void setController(Object c) { controller = c; }
@@ -182,6 +196,14 @@ final class LegacyPanel {
             top[1] = pool.size() > 0 ? pool.remove(0) : null;
         }
 
+        // ---- user configuration of the tiles card (set in the QSPort6 app) ----
+        final GridConfig cfg = loadConfig();
+        schedulePublish(new ArrayList<>(pool), getSpec, getState);
+        pool = cfg.arrange(pool, new GridConfig.Key<Object>() {
+            @Override public String spec(Object t) { try { return String.valueOf(getSpec.invoke(t)); } catch (Throwable e) { return ""; } }
+        }, true);
+        final int cols = cfg.cols, rows = cfg.rows;
+
         // ---- layout ----
         final int side = dp(Config.SIDE_MARGIN_DP);
         LinearLayout col = new SwipeCol(ctx);
@@ -202,7 +224,7 @@ final class LegacyPanel {
         pager = new Pager(ctx);
         LinearLayout pages = new LinearLayout(ctx);
         pages.setOrientation(LinearLayout.HORIZONTAL);
-        final int gridH = dp(Config.GRID_CELL_HEIGHT_DP * Config.ROWS_PER_PAGE + Config.GRID_ROW_MARGIN_DP * (Config.ROWS_PER_PAGE + 1));
+        final int gridH = dp(Config.GRID_CELL_HEIGHT_DP * rows + Config.GRID_ROW_MARGIN_DP * (rows + 1));
         pager.addView(pages, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, gridH));
         card1.addView(pager, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, gridH));
         dots = new LinearLayout(ctx);
@@ -210,13 +232,13 @@ final class LegacyPanel {
         dots.setGravity(Gravity.CENTER);
         card1.addView(dots, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Config.A_PAGE_INDICATOR_HEIGHT_DP)));
 
-        final int perPage = Config.COLUMNS * Config.ROWS_PER_PAGE;
+        final int perPage = cols * rows;
         int n = 0;
         TileGrid grid = null;
         for (Object tile : pool) {
             try {
                 if (n % perPage == 0) {
-                    grid = new TileGrid(ctx, Config.COLUMNS, Config.ROWS_PER_PAGE, gridH);
+                    grid = new TileGrid(ctx, cols, rows, gridH);
                     pages.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, gridH));
                 }
                 final View v = makeGridTile(tileView);
@@ -245,10 +267,23 @@ final class LegacyPanel {
 
         // card 2: brightness + mini tiles
         LinearLayout card2 = card();
-        card2.setPadding(dp(16), dp(14), dp(16), dp(10));
-        FrameLayout bright = buildBrightness();
+        card2.setPadding(0, dp(12), 0, dp(12));
+        View bright;
+        boolean nativeBar = true;
+        try {
+            bright = nativeBrightness();
+        } catch (Throwable t) {
+            log("native brightness bar unavailable, using fallback slider: " + t);
+            nativeBar = false;
+            bright = buildBrightness();
+        }
         brightnessWrap = bright;
-        card2.addView(bright, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Config.A_BRIGHTNESS_HEIGHT_DP)));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                nativeBar ? nativeBarHeight : dp(Config.A_BRIGHTNESS_HEIGHT_DP));
+        // the stock bar resets its own side padding to 0, so the margin comes from here (same 20dp as the mini tiles row)
+        int sideMargin = dp(nativeBar ? 20 : 16);
+        blp.leftMargin = sideMargin; blp.rightMargin = sideMargin;
+        card2.addView(bright, blp);
         LinearLayout miniRow = new LinearLayout(ctx);
         miniRow.setOrientation(LinearLayout.HORIZONTAL);
         boolean anyMini = false;
@@ -257,11 +292,12 @@ final class LegacyPanel {
             anyMini = true;
             PillTile p = new PillTile(ctx, false);
             wirePill(p, t, callbackCls, addCallback);
-            miniRow.addView(p, new LinearLayout.LayoutParams(0, dp(46), 1f));
+            miniRow.addView(p, new LinearLayout.LayoutParams(0, dp(46), miniWeight(t)));
         }
         if (anyMini) {
             LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
             mlp.topMargin = dp(10);
+            mlp.leftMargin = dp(20); mlp.rightMargin = dp(20);
             card2.addView(miniRow, mlp);
         }
         col.addView(card2, lp(side, Config.CARD_GAP_DP, side, 0));
@@ -285,10 +321,49 @@ final class LegacyPanel {
                 if (st != null) r.updater.apply(st);
             } catch (Throwable t) { log("listen " + t); }
         }
+        cfgObserver = new ContentObserver(uiHandler) {
+            @Override public void onChange(boolean selfChange) {
+                uiHandler.removeCallbacks(rebuildNow);
+                uiHandler.postDelayed(rebuildNow, 150);
+            }
+        };
+        try { ctx.getContentResolver().registerContentObserver(GridConfig.URI, false, cfgObserver); } catch (Throwable t) { log("config observer " + t); }
         log("panel attached: wide=" + count(top) + " mini=" + count(mini) + " bottom=" + count(bottom) + " grid=" + n + " pages=" + pageCount);
     }
 
     private static int count(Object[] a) { int c = 0; for (Object o : a) if (o != null) c++; return c; }
+
+    /** Share of the row a mini tile gets: proportional to what its label needs, so the row is filled and nothing is cut off. */
+    private float miniWeight(Object tile) {
+        try {
+            CharSequence l = mLabel != null ? (CharSequence) mLabel.invoke(tile) : null;
+            if (l == null) return 1f;
+            Paint paint = new Paint();
+            paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13, ctx.getResources().getDisplayMetrics()));
+            paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            return paint.measureText(l.toString()) + dp(34 + 10 + 14);
+        } catch (Throwable t) { return 1f; }
+    }
+
+    /** SystemUI's own notification-panel brightness bar (Samsung slider, icons and dots menu). */
+    private View nativeBrightness() throws Exception {
+        Object bar = QsPanelHook.newBrightnessBar();
+        Class<?> c = bar.getClass();
+        FrameLayout holder = new FrameLayout(ctx);
+        c.getMethod("inflateViews", ViewGroup.class).invoke(bar, holder);
+        View rootView = (View) findField(c, "mBarRootView").get(bar);
+        if (rootView == null) throw new IllegalStateException("bar has no root view");
+        try {
+            View tiles = (View) findField(c, "mTileLayout").get(bar);
+            if (tiles != null) tiles.setVisibility(View.GONE); // the bar's own tile row is not used here
+        } catch (Throwable ignored) { }
+        if (rootView.getParent() instanceof ViewGroup) ((ViewGroup) rootView.getParent()).removeView(rootView);
+        try { c.getMethod("setExpanded", boolean.class).invoke(bar, true); } catch (Throwable ignored) { }
+        try { c.getMethod("setListening", boolean.class).invoke(bar, true); } catch (Throwable t) { log("bar listening " + t); }
+        brightnessBar = bar;
+        nativeBarHeight = dimen("sec_brightness_height", 44);
+        return rootView;
+    }
 
     private LinearLayout wideRow(Object[] tiles, boolean wide, Method addCallback, Method setListening, Method getState, Method refresh) throws Exception {
         if (count(tiles) == 0) return null;
@@ -432,6 +507,15 @@ final class LegacyPanel {
         } catch (Throwable t) { log("detach " + t); }
         records.clear();
         if (preDraw != null) { try { root.getViewTreeObserver().removeOnPreDrawListener(preDraw); } catch (Throwable ignored) { } preDraw = null; }
+        if (brightnessBar != null) {
+            try { brightnessBar.getClass().getMethod("setListening", boolean.class).invoke(brightnessBar, false); } catch (Throwable ignored) { }
+            try { brightnessBar.getClass().getMethod("destroy").invoke(brightnessBar); } catch (Throwable ignored) { }
+            brightnessBar = null;
+        }
+        if (cfgObserver != null) {
+            try { ctx.getContentResolver().unregisterContentObserver(cfgObserver); } catch (Throwable ignored) { }
+            cfgObserver = null;
+        }
         removeAreas();
         if (brightnessObserver != null) {
             try { ctx.getContentResolver().unregisterContentObserver(brightnessObserver); } catch (Throwable ignored) { }
@@ -754,6 +838,78 @@ final class LegacyPanel {
         } catch (Throwable t) { return null; }
     }
 
+    private int dimen(String name, int fallbackDp) {
+        try {
+            Resources r = ctx.getResources();
+            int id = r.getIdentifier(name, "dimen", PKG);
+            if (id != 0) return r.getDimensionPixelSize(id);
+        } catch (Throwable ignored) { }
+        return dp(fallbackDp);
+    }
+
+    private GridConfig loadConfig() {
+        try {
+            Bundle b = ctx.getContentResolver().call(GridConfig.URI, "get", null, null);
+            if (b != null) lastCfg = GridConfig.fromJson(b.getString("json", ""));
+        } catch (Throwable t) { log("config unavailable, using last one: " + t); }
+        return lastCfg;
+    }
+
+    /** Tells the QSPort6 app which tiles exist (for its editor). Sent now and again once the tile states are known. */
+    private void schedulePublish(final List<Object> tiles, final Method getSpec, final Method getState) {
+        publishTiles(tiles, getSpec, getState);
+        uiHandler.postDelayed(new Runnable() { @Override public void run() { publishTiles(tiles, getSpec, getState); } }, 2500);
+    }
+
+    private void publishTiles(List<Object> tiles, Method getSpec, Method getState) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (Object t : tiles) {
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("spec", String.valueOf(getSpec.invoke(t)));
+                    Object st = getState.invoke(t);
+                    CharSequence label = null;
+                    if (mLabel != null) { try { label = (CharSequence) mLabel.invoke(t); } catch (Throwable ignored) { } }
+                    if (label == null && st != null) { try { label = (CharSequence) st.getClass().getField("label").get(st); } catch (Throwable ignored) { } }
+                    o.put("label", label == null ? o.getString("spec") : label.toString());
+                    String icon = st == null ? "" : iconPng(st);
+                    if (!icon.isEmpty()) o.put("icon", icon);
+                    arr.put(o);
+                } catch (Throwable ignored) { }
+            }
+            final Bundle extras = new Bundle();
+            extras.putString("tiles", arr.toString());
+            new Thread(new Runnable() { @Override public void run() {
+                try { ctx.getContentResolver().call(GridConfig.URI, "publishTiles", null, extras); }
+                catch (Throwable t) { log("publish tiles " + t); }
+            }}).start();
+        } catch (Throwable t) { log("publish tiles " + t); }
+    }
+
+    private String iconPng(Object state) {
+        try {
+            Object icon = state.getClass().getField("icon").get(state);
+            if (icon == null) {
+                Object sup = state.getClass().getField("iconSupplier").get(state);
+                if (sup instanceof java.util.function.Supplier) icon = ((java.util.function.Supplier<?>) sup).get();
+            }
+            if (icon == null) return "";
+            Drawable d = (Drawable) icon.getClass().getMethod("getDrawable", Context.class).invoke(icon, ctx);
+            if (d == null) return "";
+            d = d.mutate();
+            int size = 72;
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            d.setBounds(0, 0, size, size);
+            d.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
+            d.draw(c);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable t) { return ""; }
+    }
+
     private int colorRes(String name, int fallback) {
         try {
             Resources r = ctx.getResources();
@@ -806,7 +962,7 @@ final class LegacyPanel {
             circle = new FrameLayout(c);
             circle.setBackground(circleBg);
             iconView = new ImageView(c);
-            int pad = dp(wide ? 9 : 7);
+            int pad = dp(wide ? 6 : 7);
             iconView.setPadding(pad, pad, pad, pad);
             circle.addView(iconView, new FrameLayout.LayoutParams(size, size));
             addView(circle, new LinearLayout.LayoutParams(size, size));
