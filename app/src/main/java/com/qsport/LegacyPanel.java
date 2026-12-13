@@ -345,6 +345,7 @@ final class LegacyPanel {
 
         // ---- user configuration of the tiles card (set in the QSPort6 app) ----
         final GridConfig cfg = loadConfig();
+        addMissingTiles(cfg);
         schedulePublish(new ArrayList<>(pool), getSpec, getState);
         pool = cfg.arrange(pool, new GridConfig.Key<Object>() {
             @Override public String spec(Object t) { try { return String.valueOf(getSpec.invoke(t)); } catch (Throwable e) { return ""; } }
@@ -760,21 +761,7 @@ final class LegacyPanel {
         row.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         // right edge of the gear glyph lines up with the right edge of the cards below
         row.setPadding(dp(24), 0, Math.max(0, side - dp(Config.ICON_GLYPH_INSET_DP)), 0);
-        row.addView(icon("tw_ic_ab_edit_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
-            Object vm = QsPanelHook.sceneViewModel();
-            try {
-                if (vm == null || controller == null) throw new IllegalStateException("scene view model not captured");
-                vm.getClass().getMethod("launchEditMode").invoke(vm);
-                // edit mode only exists in the Compose panel: show it until the shade closes
-                editing = true;
-                if (panelView != null) panelView.setVisibility(View.INVISIBLE);
-                QsPanelHook.attachCompose(controller);
-            } catch (Throwable t) {
-                editing = false;
-                if (panelView != null) panelView.setVisibility(View.VISIBLE);
-                log("edit " + t);
-            }
-        }}));
+        row.addView(icon("tw_ic_ab_edit_mtrl", new View.OnClickListener() { @Override public void onClick(View v) { openTileEditor(); }}));
         row.addView(icon("tw_ic_ab_power_mtrl", new View.OnClickListener() { @Override public void onClick(View v) {
             Object vm = QsPanelHook.sceneViewModel();
             try {
@@ -942,6 +929,19 @@ final class LegacyPanel {
     }
 
     /** Collapses the notification shade / QS panel (used after launching Settings and friends). */
+    /** Closes the whole shade, then opens the module's One UI 6 style button editor over the current screen. */
+    private void openTileEditor() {
+        collapsePanels();
+        uiHandler.postDelayed(new Runnable() { @Override public void run() {
+            try {
+                Intent i = new Intent();
+                i.setClassName("com.qsport.oneui6qs", "com.qsport.TileEditorActivity");
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                ctx.startActivity(i);
+            } catch (Throwable t) { log("tile editor " + t); }
+        }}, 350);
+    }
+
     private void collapsePanels() {
         try {
             Object sbm = ctx.getSystemService("statusbar");
@@ -1088,6 +1088,100 @@ final class LegacyPanel {
     private void schedulePublish(final List<Object> tiles, final Method getSpec, final Method getState) {
         publishTiles(tiles, getSpec, getState);
         uiHandler.postDelayed(new Runnable() { @Override public void run() { publishTiles(tiles, getSpec, getState); } }, 2500);
+        collectExtraTiles(tiles, getSpec, getState);
+    }
+
+    private static final java.util.List<org.json.JSONObject> extraTiles = new java.util.ArrayList<>();
+    private static boolean extrasCollected;
+    private static final java.util.Set<String> addedSpecs = new java.util.HashSet<>();
+
+    private static boolean sameSpec(String a, String b) {
+        if (a.startsWith("custom(") && b.startsWith("custom(")) {
+            android.content.ComponentName x = android.content.ComponentName.unflattenFromString(a.substring(7, a.length() - 1));
+            android.content.ComponentName y = android.content.ComponentName.unflattenFromString(b.substring(7, b.length() - 1));
+            return x != null && x.equals(y);
+        }
+        return a.equals(b);
+    }
+
+    /** Every tile System UI or an app offers that is not on the panel yet, for the editor. Done once per process. */
+    private void collectExtraTiles(final List<Object> tiles, final Method getSpec, final Method getState) {
+        if (extrasCollected) return;
+        extrasCollected = true;
+        try {
+            java.util.Set<String> current = new java.util.HashSet<>();
+            for (Object t : tiles) current.add(String.valueOf(getSpec.invoke(t)));
+            java.util.LinkedHashSet<String> stock = new java.util.LinkedHashSet<>();
+            for (String res : new String[]{"sec_quick_settings_tiles_stock", "sec_quick_settings_tiles_default"}) {
+                int id = ctx.getResources().getIdentifier(res, "string", PKG);
+                if (id != 0) for (String s : ctx.getString(id).split(",")) stock.add(s.trim());
+            }
+            final Method create = host.getClass().getMethod("createTile", String.class);
+            final java.util.Map<String, Object> made = new java.util.LinkedHashMap<>();
+            for (String spec : stock) {
+                if (spec.isEmpty() || current.contains(spec)) continue;
+                try {
+                    Object tile = create.invoke(host, spec);
+                    if (tile == null) continue;
+                    made.put(spec, tile);
+                    tile.getClass().getMethod("refreshState").invoke(tile);
+                } catch (Throwable ignored) { }
+            }
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentServices(new Intent("android.service.quicksettings.action.QS_TILE"), 0)) {
+                try {
+                    String spec = "custom(" + new android.content.ComponentName(ri.serviceInfo.packageName, ri.serviceInfo.name).flattenToShortString() + ")";
+                    org.json.JSONObject o = new org.json.JSONObject().put("spec", spec).put("extra", true)
+                            .put("label", String.valueOf(ri.serviceInfo.loadLabel(pm)));
+                    Bitmap bmp = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);
+                    Drawable icon = ri.serviceInfo.loadIcon(pm).mutate();
+                    icon.setBounds(0, 0, 72, 72);
+                    icon.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
+                    icon.draw(new Canvas(bmp));
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    extraTiles.add(o.put("icon", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)));
+                } catch (Throwable ignored) { }
+            }
+            uiHandler.postDelayed(new Runnable() { @Override public void run() {
+                for (java.util.Map.Entry<String, Object> e : made.entrySet()) {
+                    try {
+                        Object tile = e.getValue();
+                        Object st = getState.invoke(tile);
+                        CharSequence label = null;
+                        if (mLabel != null) { try { label = (CharSequence) mLabel.invoke(tile); } catch (Throwable ignored) { } }
+                        org.json.JSONObject o = new org.json.JSONObject().put("spec", e.getKey()).put("extra", true)
+                                .put("label", label == null ? e.getKey() : label.toString());
+                        String icon = st == null ? "" : iconPng(st);
+                        if (!icon.isEmpty()) o.put("icon", icon);
+                        extraTiles.add(o);
+                        tile.getClass().getMethod("destroy").invoke(tile);
+                    } catch (Throwable ignored) { }
+                }
+                log("extra tiles: " + extraTiles.size());
+                publishTiles(tiles, getSpec, getState);
+            }}, 2000);
+        } catch (Throwable t) { log("extra tiles " + t); }
+    }
+
+    /** Adds tiles the user moved into the panel in the editor to System UI's own tile list. */
+    private void addMissingTiles(GridConfig cfg) {
+        try {
+            @SuppressWarnings("unchecked")
+            List<String> specs = (List<String>) host.getClass().getMethod("getSpecs").invoke(host);
+            List<String> next = new java.util.ArrayList<>(specs);
+            int id = ctx.getResources().getIdentifier("sec_quick_settings_tiles_stock", "string", PKG);
+            String stock = id == 0 ? "" : "," + ctx.getString(id) + ",";
+            for (String s : cfg.order) {
+                if (cfg.hidden.contains(s) || !(s.startsWith("custom(") || stock.contains("," + s + ","))) continue;
+                boolean there = false;
+                for (String have : next) if (sameSpec(have, s)) there = true;
+                if (!there && addedSpecs.add(s)) next.add(s);
+            }
+            if (next.size() == specs.size()) return;
+            host.getClass().getMethod("changeTilesByUser", List.class, List.class).invoke(host, specs, next);
+            log("added tiles: " + (next.size() - specs.size()));
+        } catch (Throwable t) { log("add tiles " + t); }
     }
 
     private void publishTiles(List<Object> tiles, Method getSpec, Method getState) {
@@ -1106,6 +1200,11 @@ final class LegacyPanel {
                     if (!icon.isEmpty()) o.put("icon", icon);
                     arr.put(o);
                 } catch (Throwable ignored) { }
+            }
+            for (org.json.JSONObject extra : extraTiles) {
+                boolean current = false;
+                for (int i = 0; i < arr.length(); i++) if (sameSpec(arr.getJSONObject(i).getString("spec"), extra.getString("spec"))) current = true;
+                if (!current) arr.put(extra);
             }
             final Bundle extras = new Bundle();
             extras.putString("tiles", arr.toString());

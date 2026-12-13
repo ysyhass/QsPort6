@@ -67,27 +67,22 @@ public class MainActivity extends Activity {
         addModuleStatus(root);
         addCompatibility(root);
 
-        // ---- editor entry ----
-        LinearLayout editor = new LinearLayout(this);
-        editor.setOrientation(LinearLayout.VERTICAL);
-        editor.setPadding(dp(22), dp(22), dp(22), dp(22));
-        editor.setBackground(Ui.shape(this, Ui.ACCENT_SOFT, 24));
-        TextView el = Ui.bold(Ui.text(this, "TILE EDITOR", 11, Color.rgb(181, 194, 255)));
-        el.setLetterSpacing(0.1f);
-        TextView et = Ui.bold(Ui.text(this, "Make the tiles card yours", 24, Ui.WHITE));
-        et.setPadding(0, dp(10), 0, dp(6));
-        TextView eb = Ui.text(this, "Reorder, hide and resize the small tiles on the quick settings panel. "
-                + "Changes show up live while the panel is open.", 14, Color.rgb(207, 216, 245));
-        eb.setLineSpacing(dp(3), 1f);
-        TextView open = Ui.button(this, "Open editor", Ui.ACCENT, Ui.WHITE);
-        open.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            startActivity(new Intent(MainActivity.this, TileEditorActivity.class));
-        }});
-        editor.addView(el);
-        editor.addView(et);
-        editor.addView(eb);
-        editor.addView(open, Ui.lp(this, Ui.MATCH, Ui.WRAP, 18, 0));
-        root.addView(editor, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16, 26));
+        // ---- where the tile editor lives ----
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(dp(22), dp(22), dp(22), dp(22));
+        info.setBackground(Ui.shape(this, Ui.ACCENT_SOFT, 24));
+        TextView il = Ui.bold(Ui.text(this, "TILE EDITOR", 11, Color.rgb(181, 194, 255)));
+        il.setLetterSpacing(0.1f);
+        TextView it = Ui.bold(Ui.text(this, "Now inside quick settings", 22, Ui.WHITE));
+        it.setPadding(0, dp(10), 0, dp(6));
+        TextView ib = Ui.text(this, "Pull down the quick settings panel and tap the pencil button to add, move or remove tiles "
+                + "and change the grid size.", 14, Color.rgb(207, 216, 245));
+        ib.setLineSpacing(dp(3), 1f);
+        info.addView(il);
+        info.addView(it);
+        info.addView(ib);
+        root.addView(info, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16, 26));
 
         // ---- getting started ----
         root.addView(Ui.label(this, "GETTING STARTED"), Ui.lp(this, Ui.WRAP, Ui.WRAP, 0, 14));

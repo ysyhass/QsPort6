@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="volume_expand_panel_bg_color">#E6333333</color>
+    <color name="volume_expand_panel_bg_color_blur">#A6333333</color>
+    <color name="volume_panel_status_message_color">#99FAFAFA</color>
+    <color name="volume_seekbar_background_color">#CC3D3D3D</color>
+    <color name="volume_seekbar_background_color_blur">#80333333</color>
+    <color name="volume_seekbar_background_stroke_color_blur">#33FFFFFF</color>
+    <color name="volume_seekbar_background_stroke_color_expand">#2ECCCCCC</color>
+    <color name="volume_seekbar_progress_color">#40FAFAFA</color>
+</resources>

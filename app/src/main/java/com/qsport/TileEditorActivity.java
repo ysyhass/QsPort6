@@ -1,64 +1,105 @@
 package com.qsport;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Point;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.content.res.ColorStateList;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Base64;
+import android.view.DragEvent;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * Editor for the small tiles card of the quick settings panel (the One UI 6 editor is not available,
- * this is the alternative). Every change is saved immediately and System UI rebuilds the panel live.
+ * Port of the One UI 6 (Android 14) quick settings button editor (SecQSCustomizer).
+ * Same structure and metrics as the original: summary text, rounded "active" area with a paged grid,
+ * "Available buttons" sheet, Reset / Done row. Touch and hold a button to drag it between the areas or
+ * to another position; holding at the left or right edge of an area flips the page.
+ * Every change is saved instantly and System UI rebuilds the panel live.
  */
 public class TileEditorActivity extends Activity {
 
     private static final class Tile {
         String spec, label;
         Bitmap icon;
+        boolean extra;
+        LinearLayout view;
+        FrameLayout circle;
+        TextView labelView;
     }
 
     private SharedPreferences prefs;
     private GridConfig cfg;
-    private final List<Tile> tiles = new ArrayList<>();
-    private LinearLayout root, layoutCard, previewHolder, listHolder;
-    private ScrollView scroll;
+    private final List<Tile> all = new ArrayList<>();
+    private final List<Tile> active = new ArrayList<>();
+    private final List<Tile> avail = new ArrayList<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private ContentObserver tilesObserver;
 
+    private LinearLayout root, activeZone, availZone;
+    private TileGrid activeGrid, availGrid;
+    private PageDots activeDots, availDots;
+    private TextView gridPill;
+
     // drag state
-    private int dragFrom = -1, dragTo = -1;
-    private float downY;
+    private Tile dragging;
+    private float lastX, lastY;
+    private TileGrid flipGrid;
+    private int flipDir;
 
     private int dp(float v) { return Ui.dp(this, v); }
+    private int color(int res) { return getColor(res); }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setStatusBarColor(Ui.BG);
-        getWindow().setNavigationBarColor(Ui.BG);
-        if (getActionBar() != null) getActionBar().hide();
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        getWindow().setBackgroundDrawable(new ColorDrawable(0x33000000));
+        if (Build.VERSION.SDK_INT >= 31) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            android.view.WindowManager.LayoutParams wl = getWindow().getAttributes();
+            wl.setBlurBehindRadius(100);
+            getWindow().setAttributes(wl);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            try { getWindow().setBackgroundBlurRadius(90); } catch (Throwable ignored) { }
+        }
+        blurWindow();
         prefs = getSharedPreferences(GridConfig.PREFS, MODE_PRIVATE);
         load();
         build();
@@ -68,7 +109,11 @@ public class TileEditorActivity extends Activity {
     protected void onResume() {
         super.onResume();
         tilesObserver = new ContentObserver(main) {
-            @Override public void onChange(boolean selfChange) { load(); build(); }
+            @Override public void onChange(boolean selfChange) {
+                if (dragging != null) return;
+                load();
+                build();
+            }
         };
         try { getContentResolver().registerContentObserver(GridConfig.TILES_URI, false, tilesObserver); } catch (Throwable ignored) { }
     }
@@ -76,6 +121,7 @@ public class TileEditorActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        cancelFlip();
         if (tilesObserver != null) {
             try { getContentResolver().unregisterContentObserver(tilesObserver); } catch (Throwable ignored) { }
             tilesObserver = null;
@@ -86,7 +132,9 @@ public class TileEditorActivity extends Activity {
 
     private void load() {
         cfg = GridConfig.load(prefs);
-        tiles.clear();
+        all.clear();
+        active.clear();
+        avail.clear();
         List<Tile> published = new ArrayList<>();
         try {
             JSONArray arr = new JSONArray(prefs.getString(GridConfig.KEY_TILES, "[]"));
@@ -95,6 +143,7 @@ public class TileEditorActivity extends Activity {
                 Tile t = new Tile();
                 t.spec = o.getString("spec");
                 t.label = o.optString("label", t.spec);
+                t.extra = o.optBoolean("extra");
                 String icon = o.optString("icon", "");
                 if (!icon.isEmpty()) {
                     byte[] raw = Base64.decode(icon, Base64.NO_WRAP);
@@ -103,13 +152,16 @@ public class TileEditorActivity extends Activity {
                 published.add(t);
             }
         } catch (Throwable ignored) { }
-        tiles.addAll(cfg.arrange(published, new GridConfig.Key<Tile>() { @Override public String spec(Tile t) { return t.spec; } }, false));
+        all.addAll(cfg.arrange(published, new GridConfig.Key<Tile>() { @Override public String spec(Tile t) { return t.spec; } }, false));
+        for (Tile t : all) (cfg.hidden.contains(t.spec) || (t.extra && !cfg.order.contains(t.spec)) ? avail : active).add(t);
     }
 
     /** Saves right away; System UI is told through the content provider and rebuilds the panel. */
     private void save() {
         cfg.order.clear();
-        for (Tile t : tiles) cfg.order.add(t.spec);
+        cfg.hidden.clear();
+        for (Tile t : active) cfg.order.add(t.spec);
+        for (Tile t : avail) { cfg.order.add(t.spec); cfg.hidden.add(t.spec); }
         cfg.save(prefs);
         getContentResolver().notifyChange(GridConfig.URI, null);
     }
@@ -117,99 +169,265 @@ public class TileEditorActivity extends Activity {
     // ---------------- ui ----------------
 
     private void build() {
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Ui.BG);
-
+        cancelFlip();
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(26), dp(22), dp(32));
-        scroll.addView(root);
+        root.setClipChildren(false);
 
-        TextView back = Ui.bold(Ui.text(this, "‹  Back", 15, Ui.ACCENT));
-        back.setPadding(0, dp(4), dp(16), dp(10));
-        back.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { finish(); } });
-        root.addView(back);
+        // summary (qs_customize_panel_summary)
+        FrameLayout summaryRow = new FrameLayout(this);
+        TextView summary = Ui.text(this, "Touch and hold to move buttons.", 15, Color.WHITE);
+        summary.setGravity(Gravity.CENTER);
+        summary.setSingleLine(true);
+        summary.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        summaryRow.addView(summary, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER));
+        root.addView(summaryRow, new LinearLayout.LayoutParams(Ui.MATCH, dp(land() ? 36 : 50)));
+        summaryRow.setPadding(dp(16), 0, dp(16), 0);
 
-        TextView title = Ui.bold(Ui.text(this, "Tile editor", 30, Ui.WHITE));
-        root.addView(title);
-        TextView sub = Ui.text(this, "Customize the small tiles card of the quick settings panel. "
-                + "Changes are saved instantly and shown live on the panel.", 14, Ui.MUTED);
-        sub.setLineSpacing(dp(3), 1f);
-        sub.setPadding(0, dp(8), 0, dp(20));
-        root.addView(sub);
-
-        if (tiles.isEmpty()) {
-            LinearLayout empty = Ui.card(this, Ui.CARD, 20, 20);
-            TextView h = Ui.bold(Ui.text(this, "No tiles yet", 17, Ui.WHITE));
-            TextView body = Ui.text(this, "QSPort6 reads your tiles from System UI. Enable the module in LSPosed, restart "
-                    + "System UI and pull down the quick settings panel once. This screen fills in by itself.", 13, Ui.MUTED);
-            body.setPadding(0, dp(8), 0, 0);
-            body.setLineSpacing(dp(3), 1f);
-            empty.addView(h);
-            empty.addView(body);
-            root.addView(empty);
-            setContentView(scroll);
+        if (all.isEmpty()) {
+            TextView empty = Ui.text(this, "No buttons yet. Enable the module in LSPosed, restart System UI and pull down "
+                    + "the quick settings panel once. This screen fills in by itself.", 14, Color.WHITE);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(40), dp(40), dp(40), dp(40));
+            root.addView(empty, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f));
+            root.addView(buttonRow(), new LinearLayout.LayoutParams(Ui.MATCH, dp(38)));
+            setContentView(root);
             return;
         }
 
-        // layout card (columns / rows)
-        layoutCard = Ui.card(this, Ui.CARD, 20, 18);
-        layoutCard.addView(Ui.label(this, "GRID SIZE"));
-        layoutCard.addView(stepper("Columns", cfg.cols, GridConfig.MIN_COLS, GridConfig.MAX_COLS, new Step() {
-            @Override public void set(int v) { cfg.cols = v; changed(); }
-        }));
-        layoutCard.addView(stepper("Rows per page", cfg.rows, GridConfig.MIN_ROWS, GridConfig.MAX_ROWS, new Step() {
-            @Override public void set(int v) { cfg.rows = v; changed(); }
-        }));
-        root.addView(layoutCard, Ui.lp(this, Ui.MATCH, Ui.WRAP, 0, 14));
+        // button grid shortcut, the original keeps it in the panel menu
+        gridPill = Ui.bold(Ui.text(this, gridLabel(), 12, Color.WHITE));
+        gridPill.setGravity(Gravity.CENTER);
+        gridPill.setPadding(dp(12), dp(5), dp(12), dp(5));
+        gridPill.setBackground(ripple(0x26FFFFFF, 14));
+        gridPill.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showGridDialog(); } });
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.END | Gravity.CENTER_VERTICAL);
+        summaryRow.addView(gridPill, pillLp);
+        summary.setPadding(dp(64), 0, dp(64), 0);
 
-        // preview
-        root.addView(Ui.label(this, "PREVIEW"), Ui.lp(this, Ui.WRAP, Ui.WRAP, 6, 10));
-        previewHolder = new LinearLayout(this);
-        previewHolder.setOrientation(LinearLayout.VERTICAL);
-        root.addView(previewHolder);
-        buildPreview();
+        // container (customize_container)
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(land() ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        container.setClipChildren(false);
+        root.addView(container, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f));
 
-        // list
-        root.addView(Ui.label(this, "TILES"), Ui.lp(this, Ui.WRAP, Ui.WRAP, 18, 4));
-        TextView hint = Ui.text(this, "Drag ≡ to reorder. Use the switch to show or hide a tile.", 12, Ui.MUTED);
-        hint.setPadding(0, 0, 0, dp(10));
-        root.addView(hint);
-        listHolder = new LinearLayout(this);
-        listHolder.setOrientation(LinearLayout.VERTICAL);
-        listHolder.setClipChildren(false);
-        root.addView(listHolder);
-        buildList();
+        int activeBg = Color.TRANSPARENT;
+        int availBg = Color.TRANSPARENT;
 
-        TextView reset = Ui.button(this, "Reset to default", Ui.CARD_2, Ui.WHITE);
-        reset.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            cfg = new GridConfig();
-            cfg.save(prefs);
-            getContentResolver().notifyChange(GridConfig.URI, null);
-            load();
-            build();
-        }});
-        root.addView(reset, Ui.lp(this, Ui.MATCH, Ui.WRAP, 18, 0));
+        // active area: rounded top, pager, rounded bottom with the page indicator
+        activeZone = new LinearLayout(this);
+        activeZone.setOrientation(LinearLayout.VERTICAL);
+        View activeTop = new View(this);
+        activeTop.setBackground(corners(activeBg, 22, 22, 0, 0));
+        LinearLayout.LayoutParams zoneLp = new LinearLayout.LayoutParams(Ui.MATCH, 0, 3f);
+        zoneLp.leftMargin = zoneLp.rightMargin = dp(12);
+        activeZone.addView(activeTop, new LinearLayout.LayoutParams(Ui.MATCH, dp(20)));
 
-        setContentView(scroll);
+        activeGrid = new TileGrid(this, active, false);
+        activeGrid.setBackgroundColor(activeBg);
+        activeZone.addView(activeGrid, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f));
+
+        LinearLayout activeIndicator = new LinearLayout(this);
+        activeIndicator.setGravity(Gravity.CENTER);
+        activeIndicator.setBackground(corners(activeBg, 0, 0, 22, 22));
+        activeDots = new PageDots(this, 0xFFFFFFFF, 0x66FFFFFF);
+        activeIndicator.addView(activeDots, new LinearLayout.LayoutParams(Ui.MATCH, dp(20)));
+        activeZone.addView(activeIndicator, new LinearLayout.LayoutParams(Ui.MATCH, dp(20)));
+        if (land()) { zoneLp.width = 0; zoneLp.height = Ui.MATCH; zoneLp.weight = 1f; }
+        container.addView(activeZone, zoneLp);
+
+        // hairline between the active buttons and the available ones
+        View divider = new View(this);
+        divider.setBackgroundColor(0x40BDBDBD);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(Ui.MATCH, Math.max(1, dp(1)));
+        divLp.leftMargin = divLp.rightMargin = dp(24);
+        divLp.topMargin = dp(4);
+        if (land()) { // side by side: the divider stands between the halves
+            divLp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), Ui.MATCH);
+            divLp.topMargin = divLp.bottomMargin = dp(24);
+        }
+        container.addView(divider, divLp);
+
+        // available area: full width sheet with rounded top
+        availZone = new LinearLayout(this);
+        availZone.setOrientation(LinearLayout.VERTICAL);
+        TextView availTitle = Ui.text(this, "Available buttons", 12, Color.WHITE);
+        availTitle.setGravity(Gravity.CENTER);
+        availTitle.setBackground(corners(availBg, 22, 22, 0, 0));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(Ui.MATCH, dp(land() ? 30 : 45));
+        titleLp.topMargin = 0;
+        availZone.addView(availTitle, titleLp);
+
+        availGrid = new TileGrid(this, avail, true);
+        availGrid.setBackgroundColor(availBg);
+        availZone.addView(availGrid, new LinearLayout.LayoutParams(Ui.MATCH, cellHeightPx() * 2)); // always two rows
+
+        LinearLayout availIndicator = new LinearLayout(this);
+        availIndicator.setBackgroundColor(availBg);
+        availDots = new PageDots(this, 0xFFFFFFFF, 0x66FFFFFF);
+        availIndicator.addView(availDots, new LinearLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        availZone.addView(availIndicator, new LinearLayout.LayoutParams(Ui.MATCH, dp(12)));
+        availZone.addView(buttonRow(), new LinearLayout.LayoutParams(Ui.MATCH, dp(46)));
+        LinearLayout.LayoutParams availLp = new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP);
+        availLp.leftMargin = availLp.rightMargin = dp(12);
+        availLp.bottomMargin = dp(8);
+        if (land()) { availLp.width = 0; availLp.weight = 1f; }
+        container.addView(availZone, availLp);
+
+        activeGrid.setListener(new PageListener() {
+            @Override public void onPages(int count, int page) { activeDots.set(count, page); }
+        });
+        availGrid.setListener(new PageListener() {
+            @Override public void onPages(int count, int page) { availDots.set(count, page); }
+        });
+
+        for (Tile t : all) {
+            if (t.view == null) makeCell(t);
+            styleCell(t, active.contains(t));
+        }
+        activeGrid.refresh(false);
+        availGrid.refresh(false);
+
+        root.setOnDragListener(new View.OnDragListener() {
+            @Override public boolean onDrag(View v, DragEvent e) { return handleDrag(e); }
+        });
+        root.setAlpha(0f);
+        setContentView(root);
+        root.animate().alpha(1f).setDuration(180).start();
     }
 
-    private void changed() {
-        save();
-        buildPreview();
+    private String gridLabel() { return cfg.cols + " × " + cfg.rows; }
+
+    /** Bottom row with Reset and Done (qs_customize_panel_buttons). */
+    private View buttonRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(24), 0, dp(24), 0);
+        int fg = Color.WHITE;
+
+        TextView reset = bottomButton("Reset", fg);
+        reset.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { confirmReset(); } });
+        row.addView(reset, new LinearLayout.LayoutParams(0, Ui.MATCH, 1f));
+
+        View div = new View(this);
+        div.setBackgroundColor(color(R.color.qs_edit_panel_button_divider_color));
+        row.addView(div, new LinearLayout.LayoutParams(dp(1), dp(16)));
+
+        TextView done = bottomButton("Done", fg);
+        done.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { finish(); } });
+        row.addView(done, new LinearLayout.LayoutParams(0, Ui.MATCH, 1f));
+        return row;
+    }
+
+    private TextView bottomButton(String label, int fg) {
+        TextView t = Ui.bold(Ui.text(this, label, 16, fg));
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(ripple(Color.TRANSPARENT, 22));
+        t.setClickable(true);
+        return t;
+    }
+
+    /** Blurs the whole window like the quick settings shade; a darker dim is used if the phone allows no blur. */
+    private void blurWindow() {
+        boolean blur = false;
+        if (Build.VERSION.SDK_INT >= 31) blur = getWindowManager().isCrossWindowBlurEnabled();
+        View decor = getWindow().getDecorView();
+        try {
+            Class<?> builder = Class.forName("android.view.SemBlurInfo$Builder");
+            Object b = builder.getConstructor(int.class).newInstance(0); // window blur
+            builder.getMethod("setRadius", int.class).invoke(b, 150);
+            builder.getMethod("setBackgroundColor", int.class).invoke(b, 0x59000000);
+            Object info = builder.getMethod("build").invoke(b);
+            View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(decor, info);
+            blur = true;
+        } catch (Throwable t) {
+            android.util.Log.i("QsPort", "Samsung blur unavailable: " + t);
+        }
+        getWindow().setBackgroundDrawable(new ColorDrawable(blur ? 0x59000000 : 0xD9101014));
+    }
+
+    /** Sizes taken from the quick settings panel on a 1080px wide screen, scaled to this one. */
+    private int panelPx(int at1080) {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        return Math.round(at1080 * Math.min(m.widthPixels, m.heightPixels) / 1080f);
+    }
+
+    private boolean land() {
+        return getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private int circlePx() { return panelPx(120); }
+    private int cellHeightPx() { return circlePx() + dp(8) + dp(44); }
+
+    private GradientDrawable corners(int color, float tl, float tr, float br, float bl) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadii(new float[]{dp(tl), dp(tl), dp(tr), dp(tr), dp(br), dp(br), dp(bl), dp(bl)});
+        return g;
+    }
+
+    private RippleDrawable ripple(int fill, float radiusDp) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fill);
+        bg.setCornerRadius(dp(radiusDp));
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(dp(radiusDp));
+        return new RippleDrawable(ColorStateList.valueOf(color(R.color.sec_qs_ripple_background)), bg, mask);
+    }
+
+    // ---------------- dialogs ----------------
+
+    private void confirmReset() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage("Reset your button order?")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Reset", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.order.clear();
+                        cfg.hidden.clear();
+                        cfg.save(prefs);
+                        getContentResolver().notifyChange(GridConfig.URI, null);
+                        load();
+                        build();
+                    }
+                }).show();
     }
 
     private interface Step { void set(int value); }
 
+    private void showGridDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(12), dp(24), dp(4));
+        box.addView(stepper("Columns", cfg.cols, GridConfig.MIN_COLS, GridConfig.MAX_COLS, new Step() {
+            @Override public void set(int v) { cfg.cols = v; gridChanged(); }
+        }));
+        box.addView(stepper("Rows per page", cfg.rows, GridConfig.MIN_ROWS, GridConfig.MAX_ROWS, new Step() {
+            @Override public void set(int v) { cfg.rows = v; gridChanged(); }
+        }));
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Button grid")
+                .setView(box)
+                .setPositiveButton("Done", null)
+                .show();
+    }
+
+    private void gridChanged() {
+        cfg.save(prefs);
+        getContentResolver().notifyChange(GridConfig.URI, null);
+        if (gridPill != null) gridPill.setText(gridLabel());
+        activeGrid.refresh(true);
+        availGrid.refresh(true);
+    }
+
     private View stepper(String name, int value, final int min, final int max, final Step step) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(12), 0, 0);
-        TextView n = Ui.text(this, name, 15, Ui.WHITE);
-        row.addView(n, new LinearLayout.LayoutParams(0, Ui.WRAP, 1f));
+        row.setPadding(0, dp(10), 0, dp(10));
+        row.addView(Ui.text(this, name, 16, Color.WHITE), new LinearLayout.LayoutParams(0, Ui.WRAP, 1f));
         final int[] v = {value};
-        final TextView val = Ui.bold(Ui.text(this, String.valueOf(value), 17, Ui.WHITE));
+        final TextView val = Ui.bold(Ui.text(this, String.valueOf(value), 17, Color.WHITE));
         val.setGravity(Gravity.CENTER);
         TextView minus = roundButton("−");
         TextView plus = roundButton("+");
@@ -226,168 +444,432 @@ public class TileEditorActivity extends Activity {
     }
 
     private TextView roundButton(String label) {
-        TextView t = Ui.bold(Ui.text(this, label, 20, Ui.WHITE));
+        TextView t = Ui.bold(Ui.text(this, label, 20, Color.WHITE));
         t.setGravity(Gravity.CENTER);
-        t.setBackground(Ui.ripple(this, Ui.CARD_2, 20));
+        t.setBackground(ripple(0x26FFFFFF, 20));
         t.setClickable(true);
         return t;
     }
 
-    // ---------------- preview ----------------
+    // ---------------- button cells (SecCustomizeTileView) ----------------
 
-    private void buildPreview() {
-        previewHolder.removeAllViews();
-        List<Tile> visible = new ArrayList<>();
-        for (Tile t : tiles) if (!cfg.hidden.contains(t.spec)) visible.add(t);
-        int perPage = cfg.cols * cfg.rows;
-        int pages = Math.max(1, (visible.size() + perPage - 1) / perPage);
-        if (visible.isEmpty()) {
-            previewHolder.addView(Ui.text(this, "All tiles are hidden.", 13, Ui.MUTED));
-            return;
-        }
-        for (int p = 0; p < pages; p++) {
-            LinearLayout card = Ui.card(this, Ui.CARD, 20, 10);
-            TextView page = Ui.text(this, "Page " + (p + 1), 11, Ui.MUTED);
-            page.setPadding(dp(6), 0, 0, dp(6));
-            card.addView(page);
-            for (int r = 0; r < cfg.rows; r++) {
-                LinearLayout row = new LinearLayout(this);
-                for (int c = 0; c < cfg.cols; c++) {
-                    int idx = p * perPage + r * cfg.cols + c;
-                    row.addView(idx < visible.size() ? previewCell(visible.get(idx)) : emptyCell(),
-                            new LinearLayout.LayoutParams(0, Ui.WRAP, 1f));
-                }
-                card.addView(row);
-            }
-            previewHolder.addView(card, Ui.lp(this, Ui.MATCH, Ui.WRAP, 0, 10));
-        }
-    }
-
-    private View previewCell(Tile t) {
+    private void makeCell(final Tile t) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
-        cell.addView(iconCircle(t, 38, 22));
-        TextView l = Ui.text(this, t.label, 10, Ui.WHITE);
-        l.setGravity(Gravity.CENTER);
-        l.setMaxLines(2);
-        l.setEllipsize(TextUtils.TruncateAt.END);
-        l.setPadding(0, dp(4), 0, 0);
-        cell.addView(l, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
-        return cell;
-    }
+        cell.setClipChildren(false);
+        cell.setClipToPadding(false);
 
-    private View emptyCell() {
-        View v = new View(this);
-        v.setMinimumHeight(dp(66));
-        return v;
-    }
-
-    private View iconCircle(Tile t, int sizeDp, int iconDp) {
-        FrameLayout f = new FrameLayout(this);
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(Ui.CARD_2);
-        f.setBackground(g);
+        FrameLayout frame = new FrameLayout(this);
+        FrameLayout circle = new FrameLayout(this);
+        circle.setBackground(oval(Color.TRANSPARENT));
+        frame.addView(circle, new FrameLayout.LayoutParams(circlePx(), circlePx(), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         if (t.icon != null) {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(t.icon);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER);
-            f.addView(iv, lp);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            circle.addView(iv, new FrameLayout.LayoutParams(circlePx() * 3 / 5, circlePx() * 3 / 5, Gravity.CENTER));
         }
-        f.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
-        return f;
+        cell.addView(frame, new LinearLayout.LayoutParams(Ui.MATCH, circlePx() + dp(8)));
+
+        TextView label = Ui.text(this, t.label, 12, 0xBDFAFAFA);
+        label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, panelPx(35));
+        label.setIncludeFontPadding(false);
+        label.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPadding(dp(2), dp(2), dp(2), 0);
+        cell.addView(label, new LinearLayout.LayoutParams(Ui.MATCH, dp(43)));
+
+        cell.setContentDescription(t.label);
+        cell.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { startDrag(t); return true; }
+        });
+        t.view = cell;
+        t.circle = circle;
+        t.labelView = label;
     }
 
-    // ---------------- list with drag to reorder ----------------
+    private GradientDrawable oval(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        return g;
+    }
 
-    private void buildList() {
-        listHolder.removeAllViews();
-        for (int i = 0; i < tiles.size(); i++) {
-            final Tile t = tiles.get(i);
-            final LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(6), 0, dp(14), 0);
-            row.setBackground(Ui.shape(this, Ui.CARD, 18));
-            row.setTag(i);
+    /** Active buttons look like the off tiles of the panel, available ones use the "available" colors. */
+    private void styleCell(Tile t, boolean isActive) {
+        if (t.view == null) return;
+        t.circle.setBackground(oval(isActive ? 0x4DFFFFFF : 0x26FFFFFF));
+        t.labelView.setTextColor(0xCCFAFAFF);
+    }
 
-            TextView handle = Ui.bold(Ui.text(this, "≡", 24, Ui.MUTED));
-            handle.setGravity(Gravity.CENTER);
-            handle.setOnTouchListener(dragListener(row));
-            row.addView(handle, new LinearLayout.LayoutParams(dp(46), Ui.MATCH));
+    // ---------------- drag and drop (SecQSCustomizerController) ----------------
 
-            row.addView(iconCircle(t, 40, 24));
+    private void startDrag(Tile t) {
+        if (dragging != null) return;
+        final View v = t.view;
+        v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        View.DragShadowBuilder shadow = new View.DragShadowBuilder(v) {
+            @Override public void onProvideShadowMetrics(Point size, Point touch) {
+                int w = (int) (v.getWidth() * 1.1f), h = (int) (v.getHeight() * 1.1f);
+                size.set(w, h);
+                touch.set(w / 2, h / 2);
+            }
+            @Override public void onDrawShadow(Canvas c) {
+                c.scale(1.1f, 1.1f);
+                v.draw(c);
+            }
+        };
+        dragging = t;
+        boolean ok;
+        try {
+            ok = v.startDragAndDrop(ClipData.newPlainText("button", t.spec), shadow, null, 0);
+        } catch (Throwable e) { ok = false; }
+        if (ok) {
+            v.animate().cancel();
+            v.setAlpha(0f);
+        } else {
+            dragging = null;
+        }
+    }
 
-            TextView label = Ui.text(this, t.label, 15, Ui.WHITE);
-            label.setSingleLine(true);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setPadding(dp(14), 0, dp(8), 0);
-            row.addView(label, new LinearLayout.LayoutParams(0, Ui.WRAP, 1f));
+    private boolean handleDrag(DragEvent e) {
+        switch (e.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED:
+                return dragging != null;
+            case DragEvent.ACTION_DRAG_LOCATION:
+            case DragEvent.ACTION_DRAG_ENTERED:
+                if (dragging != null) onDragLocation(e.getX(), e.getY());
+                return true;
+            case DragEvent.ACTION_DRAG_EXITED:
+                cancelFlip();
+                return true;
+            case DragEvent.ACTION_DROP:
+                if (dragging != null) onDragLocation(e.getX(), e.getY());
+                return true;
+            case DragEvent.ACTION_DRAG_ENDED:
+                finishDrag();
+                return true;
+            default:
+                return true;
+        }
+    }
 
-            Switch sw = new Switch(this);
-            sw.setChecked(!cfg.hidden.contains(t.spec));
-            sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-                @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
-                    if (on) cfg.hidden.remove(t.spec); else cfg.hidden.add(t.spec);
-                    changed();
+    private int[] posInRoot(View v) {
+        int[] a = new int[2], b = new int[2];
+        v.getLocationInWindow(a);
+        root.getLocationInWindow(b);
+        return new int[]{a[0] - b[0], a[1] - b[1]};
+    }
+
+    private boolean inside(View v, float x, float y) {
+        int[] p = posInRoot(v);
+        return x >= p[0] && x < p[0] + v.getWidth() && y >= p[1] && y < p[1] + v.getHeight();
+    }
+
+    private void onDragLocation(float x, float y) {
+        lastX = x;
+        lastY = y;
+        TileGrid grid;
+        List<Tile> list;
+        if (inside(activeZone, x, y)) { grid = activeGrid; list = active; }
+        else if (inside(availZone, x, y)) { grid = availGrid; list = avail; }
+        else { cancelFlip(); return; }
+
+        int[] g = posInRoot(grid);
+        float gx = x - g[0], gy = y - g[1];
+        if (gx < dp(25)) scheduleFlip(grid, -1);
+        else if (gx > grid.getWidth() - dp(25)) scheduleFlip(grid, 1);
+        else cancelFlip();
+
+        gy = Math.max(0, Math.min(grid.getHeight() - 1, gy));
+        gx = Math.max(0, Math.min(grid.getWidth() - 1, gx));
+        int idx = grid.indexAt(gx, gy);
+        moveDragging(list, idx);
+    }
+
+    private void moveDragging(List<Tile> to, int idx) {
+        List<Tile> from = active.contains(dragging) ? active : avail;
+        int cur = from.indexOf(dragging);
+        int max = to.size() - (from == to ? 1 : 0);
+        idx = Math.max(0, Math.min(max, idx));
+        if (from == to && cur == idx) return;
+        from.remove(dragging);
+        to.add(Math.min(idx, to.size()), dragging);
+        styleCell(dragging, to == active);
+        activeGrid.refresh(true);
+        availGrid.refresh(true);
+    }
+
+    private final Runnable flipRunnable = new Runnable() {
+        @Override public void run() {
+            if (flipGrid == null || dragging == null) return;
+            flipGrid.flip(flipDir);
+            onDragLocation(lastX, lastY);
+            main.postDelayed(this, 800);
+        }
+    };
+
+    private void scheduleFlip(TileGrid grid, int dir) {
+        if (flipGrid == grid && flipDir == dir) return;
+        cancelFlip();
+        flipGrid = grid;
+        flipDir = dir;
+        main.postDelayed(flipRunnable, 450);
+    }
+
+    private void cancelFlip() {
+        main.removeCallbacks(flipRunnable);
+        flipGrid = null;
+        flipDir = 0;
+    }
+
+    private void finishDrag() {
+        cancelFlip();
+        if (dragging == null) return;
+        Tile t = dragging;
+        dragging = null;
+        activeGrid.refresh(true);
+        availGrid.refresh(true);
+        t.view.setAlpha(1f); // after refresh: it cancels running animations, which left the dropped button invisible
+        save();
+    }
+
+    // ---------------- paged tile grid (CustomizerTileViewPager) ----------------
+
+    private interface PageListener { void onPages(int count, int page); }
+
+    private final class TileGrid extends ViewGroup {
+        private final List<Tile> items;
+        private final boolean autoRows;
+        private int page = 0, pageCount = 1, rows = 3, cols = 4, cellW, rowH;
+        private PageListener listener;
+        private final int slop;
+        private float downX, downY, startScroll;
+        private boolean scrolling;
+        private VelocityTracker vt;
+        private ValueAnimator scrollAnim;
+
+        TileGrid(android.content.Context c, List<Tile> items, boolean autoRows) {
+            super(c);
+            this.items = items;
+            this.autoRows = autoRows;
+            this.slop = ViewConfiguration.get(c).getScaledTouchSlop();
+            setClipChildren(false);
+            setClipToPadding(false);
+        }
+
+        void setListener(PageListener l) { listener = l; }
+
+        private void computeMetrics() {
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            cols = land() ? 4 : cfg.cols; // each half of a landscape screen fits four
+            rows = autoRows || land() ? 2 : cfg.rows;
+            cellW = w / cols;
+            rowH = Math.min(h / rows, panelPx(288)); // same row pitch as the panel
+            int per = cols * rows;
+            pageCount = Math.max(1, (items.size() + per - 1) / per);
+            if (page > pageCount - 1) page = pageCount - 1;
+        }
+
+        int indexAt(float x, float y) {
+            if (cellW == 0 || rowH == 0) return 0;
+            int c = Math.max(0, Math.min(cols - 1, (int) (x / cellW)));
+            int r = Math.max(0, Math.min(rows - 1, (int) (y / rowH)));
+            return page * cols * rows + r * cols + c;
+        }
+
+        void flip(int dir) { setPage(page + dir, true); }
+
+        void setPage(int p, boolean animate) {
+            computeMetrics();
+            p = Math.max(0, Math.min(pageCount - 1, p));
+            page = p;
+            int target = p * getWidth();
+            if (scrollAnim != null) scrollAnim.cancel();
+            if (animate && getScrollX() != target) {
+                scrollAnim = ValueAnimator.ofInt(getScrollX(), target);
+                scrollAnim.setDuration(220);
+                scrollAnim.setInterpolator(new DecelerateInterpolator());
+                scrollAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    @Override public void onAnimationUpdate(ValueAnimator a) { scrollTo((Integer) a.getAnimatedValue(), 0); }
+                });
+                scrollAnim.start();
+            } else {
+                scrollTo(target, 0);
+            }
+            notifyPages();
+        }
+
+        private void notifyPages() { if (listener != null) listener.onPages(pageCount, page); }
+
+        /** Re-attaches the cells of this grid and lays them out, optionally sliding them from where they were. */
+        void refresh(boolean animate) {
+            List<float[]> old = new ArrayList<>();
+            for (Tile t : items) {
+                View v = t.view;
+                if (animate && v.getParent() == this && v.getWidth() > 0) {
+                    old.add(new float[]{v.getLeft() + v.getTranslationX(), v.getTop() + v.getTranslationY()});
+                } else {
+                    old.add(null);
                 }
-            });
-            row.addView(sw);
-
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.MATCH, dp(64));
-            lp.bottomMargin = dp(8);
-            listHolder.addView(row, lp);
-        }
-    }
-
-    private View.OnTouchListener dragListener(final View row) {
-        return new View.OnTouchListener() {
-            @Override public boolean onTouch(View v, MotionEvent ev) {
-                int n = listHolder.getChildCount();
-                float pitch = dp(72);
-                switch (ev.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        dragFrom = (Integer) row.getTag();
-                        dragTo = dragFrom;
-                        downY = ev.getRawY();
-                        row.setElevation(dp(10));
-                        scroll.requestDisallowInterceptTouchEvent(true);
-                        return true;
-                    case MotionEvent.ACTION_MOVE: {
-                        if (dragFrom < 0) return true;
-                        float dy = ev.getRawY() - downY;
-                        dy = Math.max(-dragFrom * pitch, Math.min((n - 1 - dragFrom) * pitch, dy));
-                        row.setTranslationY(dy);
-                        dragTo = GridConfig.clamp(dragFrom + Math.round(dy / pitch), 0, n - 1);
-                        for (int i = 0; i < n; i++) {
-                            if (i == dragFrom) continue;
-                            float shift = 0;
-                            if (dragFrom < dragTo && i > dragFrom && i <= dragTo) shift = -pitch;
-                            else if (dragFrom > dragTo && i >= dragTo && i < dragFrom) shift = pitch;
-                            listHolder.getChildAt(i).setTranslationY(shift);
-                        }
-                        return true;
-                    }
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        if (dragFrom >= 0) {
-                            int from = dragFrom, to = dragTo;
-                            dragFrom = -1;
-                            if (a(ev) && from != to) {
-                                Tile moved = tiles.remove(from);
-                                tiles.add(to, moved);
-                                changed();
-                            }
-                            buildList();
-                        }
-                        return true;
-                    default:
-                        return true;
+                v.animate().cancel();
+                v.setTranslationX(0);
+                v.setTranslationY(0);
+            }
+            Set<View> keep = new HashSet<>();
+            for (Tile t : items) keep.add(t.view);
+            for (int i = getChildCount() - 1; i >= 0; i--) {
+                if (!keep.contains(getChildAt(i))) removeViewAt(i);
+            }
+            for (Tile t : items) {
+                View v = t.view;
+                if (v.getParent() != this) {
+                    if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
+                    addView(v, new ViewGroup.LayoutParams(Ui.WRAP, Ui.WRAP));
                 }
             }
-            private boolean a(MotionEvent ev) { return ev.getActionMasked() == MotionEvent.ACTION_UP; }
-        };
+            computeMetrics();
+            layoutCells();
+            if (page > pageCount - 1) setPage(pageCount - 1, false);
+            else scrollTo(page * getWidth(), 0);
+            notifyPages();
+            for (int i = 0; i < items.size(); i++) {
+                float[] o = old.get(i);
+                if (o == null) continue;
+                View v = items.get(i).view;
+                float dx = o[0] - v.getLeft(), dy = o[1] - v.getTop();
+                if (dx == 0 && dy == 0) continue;
+                v.setTranslationX(dx);
+                v.setTranslationY(dy);
+                v.animate().translationX(0).translationY(0).setDuration(200)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            }
+        }
+
+        private void layoutCells() {
+            if (cellW == 0 || rowH == 0) return;
+            int per = cols * rows;
+            int labelH = Math.max(dp(18), Math.min(dp(43), rowH - circlePx() - dp(8)));
+            for (int i = 0; i < items.size(); i++) {
+                Tile t = items.get(i);
+                int p = i / per, rem = i % per, r = rem / cols, c = rem % cols;
+                int l = p * getWidth() + c * cellW, tp = r * rowH;
+                ViewGroup.LayoutParams lp = t.labelView.getLayoutParams();
+                if (lp.height != labelH) { lp.height = labelH; t.labelView.setLayoutParams(lp); }
+                t.view.measure(MeasureSpec.makeMeasureSpec(cellW, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(rowH, MeasureSpec.EXACTLY));
+                t.view.layout(l, tp, l + cellW, tp + rowH);
+            }
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            setMeasuredDimension(MeasureSpec.getSize(wSpec), MeasureSpec.getSize(hSpec));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            computeMetrics();
+            layoutCells();
+            scrollTo(page * getWidth(), 0);
+            notifyPages();
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (pageCount <= 1) return false;
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    startScroll = getScrollX();
+                    scrolling = false;
+                    if (scrollAnim != null) scrollAnim.cancel();
+                    if (vt != null) vt.recycle();
+                    vt = VelocityTracker.obtain();
+                    vt.addMovement(ev);
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (vt != null) vt.addMovement(ev);
+                    float dx = ev.getX() - downX, dy = ev.getY() - downY;
+                    if (dragging == null && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                        scrolling = true;
+                        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (vt != null) vt.addMovement(ev);
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE: {
+                    float max = (pageCount - 1) * getWidth();
+                    float s = startScroll - (ev.getX() - downX);
+                    scrollTo((int) Math.max(0, Math.min(max, s)), 0);
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    int target = page;
+                    if (vt != null) {
+                        vt.computeCurrentVelocity(1000);
+                        float vx = vt.getXVelocity();
+                        float pos = getScrollX() / (float) Math.max(1, getWidth());
+                        if (vx < -600) target = (int) Math.ceil(pos - 0.001f);
+                        else if (vx > 600) target = (int) Math.floor(pos + 0.001f);
+                        else target = Math.round(pos);
+                        vt.recycle();
+                        vt = null;
+                    }
+                    scrolling = false;
+                    setPage(target, true);
+                    return true;
+                }
+                default:
+                    return true;
+            }
+        }
+    }
+
+    // ---------------- page indicator (SecPageIndicator) ----------------
+
+    private final class PageDots extends View {
+        private int count = 1, page = 0;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int sel, unsel;
+
+        PageDots(android.content.Context c, int sel, int unsel) {
+            super(c);
+            this.sel = sel;
+            this.unsel = unsel;
+        }
+
+        void set(int count, int page) {
+            if (this.count == count && this.page == page) return;
+            this.count = count;
+            this.page = page;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (count <= 1) return;
+            float r = dp(3), gap = dp(10);
+            float total = count * 2 * r + (count - 1) * gap;
+            float x = (getWidth() - total) / 2f + r, y = getHeight() / 2f;
+            for (int i = 0; i < count; i++) {
+                paint.setColor(i == page ? sel : unsel);
+                c.drawCircle(x, y, r, paint);
+                x += 2 * r + gap;
+            }
+        }
     }
 }

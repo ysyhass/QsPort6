@@ -19,11 +19,12 @@ runtime (`XResources.setReplacement`): 47 dimens (radii, sizes, text sizes), 36 
 (tile icons, slider, buttons). Day/night follows the system theme.
 
 **2. Tile editor** (`TileEditorActivity`, `GridConfig`, `ConfigProvider`)
-One UI 6's own editor is not available on One UI 9, so the app has its own editor for the small tiles card: reorder tiles by
-dragging, hide/show them with a switch, and change the number of columns (3-5) and rows per page (2-4). It has a preview and
-saves every change immediately. The app and System UI are different processes, so they talk through a small content provider
-(`com.qsport.oneui6qs.config`): System UI reads the configuration from it and tells the app which tiles exist (open the quick
-settings panel once so the list fills in). Changes are announced with `notifyChange`, so the open panel rebuilds live.
+A port of the One UI 6 button editor. Open it with the **pencil button on the quick settings panel**: the shade closes and the editor
+appears over a full-screen blur. Your buttons are above the divider and every other available System UI and app tile is below it
+(side by side in landscape). Touch and hold to drag; dragging a new tile in adds it to System UI. The pill at the top sets the grid
+(3-5 columns, 2-4 rows). Open the quick settings panel once after a restart so the tile list can load.
+
+**Volume panel**: One UI 6 slider sizes, corner radius and colors are applied. Layout and animations stay One UI 9.
 
 **3. Legacy QS panel** (`QsPanelHook`, `LegacyPanel`, `Config.USE_LEGACY_PANEL`)
 B draws its QS panel with Compose. The module skips it and puts a View-based panel in its place, laid out like the
@@ -42,8 +43,7 @@ One UI 6 separate-mode panel:
 - the panel only shows while the shade is expanded (follows the adapter's `_expansionFraction`)
 - swipe up anywhere except the brightness slider goes back to the notification panel (`SecPanelSplitHelper.slide$1(1)`),
   or closes the shade when not in separate mode
-- edit / power / settings call `QuickSettingSceneViewModel.launchEditMode / launchPowerMenu / launchSettings`. Edit mode only
-  exists in the Compose panel, so the Compose panel is shown until the shade closes
+- edit opens the module tile editor; power / settings call `QuickSettingSceneViewModel.launchPowerMenu / launchSettings`
 - if the tiles never load or anything fails, the original Compose panel is left untouched
 
 ## Orientation and updates
