@@ -86,6 +86,21 @@ final class QsPanelHook {
             } catch (Throwable t) { LegacyPanel.log("split helper hook failed: " + t); }
 
             try {
+                // System UI narrows the panel to a fraction of the screen in landscape: use the full width on phones
+                Class<?> picker = cl.loadClass("com.android.systemui.qs.panelresource.SecQSPanelResourceNormalPicker");
+                XposedBridge.hookAllMethods(picker, "getPanelWidth", new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        android.content.Context c = (android.content.Context) param.args[0];
+                        android.content.res.Configuration conf = c.getResources().getConfiguration();
+                        if (conf.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                                && conf.smallestScreenWidthDp < 600) {
+                            param.setResult(c.getResources().getDisplayMetrics().widthPixels);
+                        }
+                    }
+                });
+            } catch (Throwable t) { LegacyPanel.log("panel width hook failed: " + t); }
+
+            try {
                 // One UI's own "Device control | Media output" bar, forced on under the brightness slider
                 Class<?> mediaBar = cl.loadClass("com.android.systemui.qs.bar.MediaDevicesBar");
                 XposedBridge.hookAllMethods(mediaBar, "updateBarVisibility", new XC_MethodHook() {

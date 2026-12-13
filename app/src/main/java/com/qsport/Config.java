@@ -30,7 +30,8 @@ final class Config {
     static final int BRIGHTNESS_TRACK_DP = 26;        // used if the notification slider's thickness can't be read
     static final int BRIGHTNESS_TRACK_EXTRA_DP = 3;   // added on top, raise for a fatter slider
     static final int LAND_COLUMNS = 7;                // landscape: one row of tiles, like One UI 6
-    static final float LAND_SIDE_FRACTION = 0.09f;    // landscape side margin, share of screen width
+    static final float LAND_SIDE_FRACTION = 0.05f;    // landscape side margin, share of screen width
+    static final float CLOCK_TO_DATE_SCALE = 1.1f;    // notification panel time, relative to the date
     static final int ICON_GLYPH_INSET_DP = 2;         // empty space inside the header icons
     static final int A_BRIGHTNESS_HEIGHT_DP = 34;     // brightness_slider_height
     static final float A_BRIGHTNESS_SIDE_RATIO = 0.0555f; // qs_brightness_bar_side_padding_ratio

@@ -1,5 +1,13 @@
 # QSPort6 Changelog
 
+## v4.4.2
+
+### Changed
+- Notification panel time is slightly bigger than the date
+
+### Fixed
+- Landscape quick settings panel only covering the middle of the screen
+
 ## v4.4.1
 
 ### Added

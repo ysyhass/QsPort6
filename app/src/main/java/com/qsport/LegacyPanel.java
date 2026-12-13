@@ -164,6 +164,7 @@ final class LegacyPanel {
     }
 
     private ViewTreeObserver.OnPreDrawListener clockSizer;
+    private boolean loggedWidth;
 
     /** One UI 6 header: the time is the same size as the date. */
     private void matchClockToDate() {
@@ -171,10 +172,14 @@ final class LegacyPanel {
             Resources r = ctx.getResources();
             View header = root.getRootView().findViewById(r.getIdentifier("quick_qs_date_buttons", "id", PKG));
             if (header == null) return;
+            if (!loggedWidth && root.getWidth() > 0) {
+                loggedWidth = true;
+                log("panel width=" + root.getWidth() + " screen=" + r.getDisplayMetrics().widthPixels);
+            }
             View clock = header.findViewById(r.getIdentifier("header_clock", "id", PKG));
             View date = header.findViewById(r.getIdentifier("header_date", "id", PKG));
             if (!(clock instanceof TextView) || !(date instanceof TextView)) return;
-            float size = ((TextView) date).getTextSize();
+            float size = ((TextView) date).getTextSize() * Config.CLOCK_TO_DATE_SCALE;
             if (size > 0 && ((TextView) clock).getTextSize() != size) ((TextView) clock).setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
         } catch (Throwable ignored) { }
     }
