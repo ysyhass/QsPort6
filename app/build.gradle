@@ -6,8 +6,8 @@ android {
         applicationId 'com.qsport.oneui6qs'
         minSdk 28
         targetSdk 34
-        versionCode 2026121403
-        versionName '4.5.1'
+        versionCode 2026121404
+        versionName '4.5.2'
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -15,3 +15,12 @@ android {
 dependencies {
     compileOnly project(':xposed-api')
 }
+
+// ship CHANGELOG.md inside the app so it can show what is new
+def changelogDir = layout.buildDirectory.dir('changelogAssets').get().asFile
+def copyChangelog = tasks.register('copyChangelog', Copy) {
+    from rootProject.file('CHANGELOG.md')
+    into changelogDir
+}
+android.sourceSets.main.assets.srcDir changelogDir
+preBuild.dependsOn copyChangelog

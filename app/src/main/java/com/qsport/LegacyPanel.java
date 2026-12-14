@@ -131,7 +131,7 @@ final class LegacyPanel {
         alive = true;
         if (clockSizer == null) {
             clockSizer = new ViewTreeObserver.OnPreDrawListener() {
-                @Override public boolean onPreDraw() { matchClockToDate(); landscapeHeader(); fitPortrait(); fadeIcons(); return true; }
+                @Override public boolean onPreDraw() { matchClockToDate(); NotificationPort.sweep(root.getRootView()); landscapeHeader(); fitPortrait(); fadeIcons(); return true; }
             };
             root.getViewTreeObserver().addOnPreDrawListener(clockSizer);
         }
@@ -281,6 +281,18 @@ final class LegacyPanel {
     private ViewTreeObserver.OnPreDrawListener clockSizer;
     private boolean loggedWidth;
 
+    private void styleHeaderText(TextView t) {
+        float size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, ctx.getResources().getDisplayMetrics());
+        if (Math.abs(t.getTextSize() - size) > 0.5f) t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+        if (headerFace == null) {
+            headerFace = android.graphics.Typeface.create(android.graphics.Typeface.create("sec", android.graphics.Typeface.NORMAL), 400, false);
+        }
+        if (t.getTypeface() != headerFace) t.setTypeface(headerFace);
+        if (t.getCurrentTextColor() != 0xFFFAFAFA) t.setTextColor(0xFFFAFAFA);
+    }
+
+    private android.graphics.Typeface headerFace;
+
     /** One UI 6 header: the time is the same size as the date. */
     private void matchClockToDate() {
         try {
@@ -294,8 +306,9 @@ final class LegacyPanel {
             View clock = header.findViewById(r.getIdentifier("header_clock", "id", PKG));
             View date = header.findViewById(r.getIdentifier("header_date", "id", PKG));
             if (!(clock instanceof TextView) || !(date instanceof TextView)) return;
-            float size = ((TextView) date).getTextSize() * Config.CLOCK_TO_DATE_SCALE;
-            if (size > 0 && ((TextView) clock).getTextSize() != size) ((TextView) clock).setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+            // One UI 6: time and date share one style, 16sp regular Samsung font
+            styleHeaderText((TextView) clock);
+            styleHeaderText((TextView) date);
         } catch (Throwable ignored) { }
     }
 
@@ -1467,6 +1480,32 @@ final class LegacyPanel {
             return x >= o[0] && x <= o[0] + brightnessWrap.getWidth() && y >= o[1] && y <= o[1] + brightnessWrap.getHeight();
         }
 
+        private boolean released;
+
+        /** Claim the touch up front so the shade cannot close itself from a swipe that starts on a tile or card. */
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            int a = ev.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                released = false;
+                if ((scroll == null || !scroll.canScrollVertically(1)) && !onBrightness(ev)) getParent().requestDisallowInterceptTouchEvent(true);
+            } else if (a == MotionEvent.ACTION_MOVE && !released) {
+                float dx = Math.abs(ev.getRawX() - x0), dy = Math.abs(ev.getRawY() - y0);
+                if (dx > slop && dx > dy && !onPager(this, ev)) { released = true; getParent().requestDisallowInterceptTouchEvent(false); }
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+
+        private boolean onPager(View v, MotionEvent ev) {
+            if (v instanceof android.widget.HorizontalScrollView) {
+                android.graphics.Rect r = new android.graphics.Rect();
+                return v.getGlobalVisibleRect(r) && r.contains((int) ev.getRawX(), (int) y0);
+            }
+            if (v instanceof ViewGroup) {
+                for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) if (onPager(((ViewGroup) v).getChildAt(i), ev)) return true;
+            }
+            return false;
+        }
+
         @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -1478,7 +1517,7 @@ final class LegacyPanel {
                 case MotionEvent.ACTION_MOVE:
                     if (tracking && !taken) {
                         float dy = ev.getRawY() - y0, dx = Math.abs(ev.getRawX() - x0);
-                        if (-dy > slop * 2 && -dy > dx * 1.5f) { taken = true; return true; }
+                        if (-dy > slop && -dy > dx * 1.2f) { taken = true; return true; }
                     }
                     break;
                 default: break;

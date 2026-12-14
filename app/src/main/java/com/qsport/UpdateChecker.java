@@ -44,6 +44,31 @@ final class UpdateChecker {
         }}).start();
     }
 
+    /** CHANGELOG.md as it was at that release, or null if it cannot be fetched. */
+    static void changelog(final String tag, final Callback callback) {
+        final Handler main = new Handler(Looper.getMainLooper());
+        new Thread(new Runnable() { @Override public void run() {
+            String found = null;
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL("https://raw.githubusercontent.com/ysyhass/QsPort6/" + tag + "/CHANGELOG.md").openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                if (c.getResponseCode() == 200) found = read(c.getInputStream());
+                c.disconnect();
+            } catch (Exception ignored) { }
+            final String text = found;
+            main.post(new Runnable() { @Override public void run() { callback.onResult(text); } });
+        }}).start();
+    }
+
+    static String read(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        in.close();
+        return out.toString("UTF-8");
+    }
+
     /** True if tag is a higher version than current. Compares number by number: 4.10.0 is newer than 4.9.0. */
     static boolean isNewer(String tag, String current) {
         int[] a = parse(tag), b = parse(current);

@@ -91,6 +91,11 @@ final class BlurBridge {
                 if (replaced.containsKey(v)) v.setBackground(replaced.remove(v));
                 return;
             }
+            android.view.WindowManager wm = (android.view.WindowManager) v.getContext().getSystemService(Context.WINDOW_SERVICE);
+            if (android.os.Build.VERSION.SDK_INT < 31 || !wm.isCrossWindowBlurEnabled()) {
+                p.args[0] = plainBlur(radiusOf(l));
+                return;
+            }
             Object root = View.class.getMethod("getViewRootImpl").invoke(v);
             if (root == null) return;
             Drawable blur = (Drawable) root.getClass().getMethod("createBackgroundBlurDrawable").invoke(root);
@@ -146,6 +151,34 @@ final class BlurBridge {
                 try { c.getContentResolver().call(GridConfig.URI, "publishBlur", null, extras); } catch (Throwable ignored) { }
             }}).start();
         } catch (Throwable ignored) { }
+    }
+
+    private static Object plainBlur(int radius) throws Exception {
+        Class<?> builder = Class.forName("android.view.SemBlurInfo$Builder");
+        Object b = builder.getConstructor(int.class).newInstance(0);
+        builder.getMethod("setRadius", int.class).invoke(b, Math.min(150, radius));
+        builder.getMethod("setBackgroundColor", int.class).invoke(b, radius > 0 ? 0x40000000 : 0);
+        return builder.getMethod("build").invoke(b);
+    }
+
+    static boolean applyPlainBlur(View target) {
+        try {
+            View.class.getMethod("semSetBlurInfo", Class.forName("android.view.SemBlurInfo")).invoke(target, plainBlur(120));
+            return true;
+        } catch (Throwable t) { return false; }
+    }
+
+    /** A light extra settle on the volume panel content; System UI keeps driving the panel itself. */
+    static void installVolumeMotion() {
+        XposedBridge.hookAllMethods(View.class, "onAttachedToWindow", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!p.thisObject.getClass().getName().endsWith("volume.view.standard.VolumePanelView")) return;
+                final android.view.ViewGroup panel = (android.view.ViewGroup) p.thisObject;
+                panel.post(new Runnable() { @Override public void run() {
+                    if (panel.getChildCount() > 0) Motion.popIn(panel.getChildAt(0), 0.92f);
+                }});
+            }
+        });
     }
 
     /** In the app: puts the recorded quick settings blur on a full screen view. */

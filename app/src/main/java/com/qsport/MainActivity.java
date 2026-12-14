@@ -22,6 +22,7 @@ public class MainActivity extends Activity {
     private String latestTag;
     private boolean checking, checkFailed;
     private LinearLayout updateCard;
+    private String newNotes, notesFor;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -160,6 +161,10 @@ public class MainActivity extends Activity {
                 checking = false;
                 checkFailed = tag == null;
                 if (tag != null) latestTag = tag;
+                if (tag != null && UpdateChecker.isNewer(tag, versionName())) {
+                    notifyUpdate(tag);
+                    fetchNotes(tag);
+                }
                 showUpdateState();
             }
         });
@@ -184,6 +189,16 @@ public class MainActivity extends Activity {
         updateCard.addView(d);
         if (checking) return;
 
+        String notes = available && latestTag.equals(notesFor) ? newNotes : installedNotes();
+        if (notes != null && !notes.isEmpty()) {
+            TextView what = Ui.bold(Ui.text(this, available ? "What’s new in " + latestTag : "What’s new in this version", 15, Ui.WHITE));
+            what.setPadding(0, dp(16), 0, dp(6));
+            TextView body = Ui.text(this, plain(notes), 13, Ui.MUTED);
+            body.setLineSpacing(dp(3), 1f);
+            updateCard.addView(what);
+            updateCard.addView(body);
+        }
+
         TextView button = Ui.button(this, available ? "Download from GitHub" : "Check again", Ui.ACCENT, Ui.WHITE);
         button.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             if (!available) { checkForUpdate(); return; }
@@ -194,6 +209,63 @@ public class MainActivity extends Activity {
             }
         }});
         updateCard.addView(button, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16, 0));
+    }
+
+    private void fetchNotes(final String tag) {
+        UpdateChecker.changelog(tag, new UpdateChecker.Callback() {
+            @Override public void onResult(String text) {
+                if (text == null) return;
+                newNotes = text;
+                notesFor = tag;
+                showUpdateState();
+            }
+        });
+    }
+
+    /** The CHANGELOG.md this build shipped with. */
+    private String installedNotes() {
+        try { return UpdateChecker.read(getAssets().open("CHANGELOG.md")); } catch (Exception e) { return null; }
+    }
+
+    private static String plain(String markdown) {
+        StringBuilder out = new StringBuilder();
+        for (String line : markdown.split(String.valueOf((char) 10))) {
+            String l = line.trim();
+            if (l.startsWith("# ") || l.startsWith("## ") || l.startsWith("Older versions")) continue;
+            if (l.startsWith("### ")) l = l.substring(4);
+            else if (l.startsWith("- ")) l = "• " + l.substring(2);
+            else if (!l.isEmpty()) l = "   " + l;
+            if (!l.isEmpty() || out.length() > 0) out.append(l).append((char) 10);
+        }
+        return out.toString().trim();
+    }
+
+    /** One notification per new version, posted only from here, so only when the app is opened. */
+    private void notifyUpdate(String tag) {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+            return;
+        }
+        SharedPreferences p = getSharedPreferences("updates", MODE_PRIVATE);
+        if (tag.equals(p.getString("notified", ""))) return;
+        android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.createNotificationChannel(new android.app.NotificationChannel("updates", "App updates", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+        Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.LATEST_URL));
+        nm.notify(1, new android.app.Notification.Builder(this, "updates")
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("QSPort6 " + tag + " is available")
+                .setContentText("Tap to download it from GitHub")
+                .setContentIntent(android.app.PendingIntent.getActivity(this, 0, open, android.app.PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true)
+                .build());
+        p.edit().putString("notified", tag).apply();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == 7 && latestTag != null && results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notifyUpdate(latestTag);
+        }
     }
 
     private String versionName() {

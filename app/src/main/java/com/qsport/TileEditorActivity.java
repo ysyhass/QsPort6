@@ -90,6 +90,7 @@ public class TileEditorActivity extends Activity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         blurWindow();
+        Motion.popIn(getWindow().getDecorView().findViewById(android.R.id.content), 1.05f);
         prefs = getSharedPreferences(GridConfig.PREFS, MODE_PRIVATE);
         load();
         build();
@@ -321,7 +322,11 @@ public class TileEditorActivity extends Activity {
     private void blurWindow() {
         SharedPreferences p = getSharedPreferences(GridConfig.PREFS, MODE_PRIVATE);
         boolean dim = false;
-        if (GridConfig.load(p).androidBlur) {
+        boolean stockBlur = GridConfig.load(p).androidBlur;
+        if (stockBlur && (Build.VERSION.SDK_INT < 31 || !getWindowManager().isCrossWindowBlurEnabled())) {
+            boolean ok = BlurBridge.applyPlainBlur(getWindow().getDecorView());
+            getWindow().setBackgroundDrawable(new ColorDrawable(ok ? 0x00000000 : 0xD9101014));
+        } else if (stockBlur) {
             if (Build.VERSION.SDK_INT >= 31) {
                 getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
                 android.view.WindowManager.LayoutParams wl = getWindow().getAttributes();
