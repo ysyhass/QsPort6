@@ -20,8 +20,15 @@ public class ConfigProvider extends ContentProvider {
         return getContext().getSharedPreferences(GridConfig.PREFS, android.content.Context.MODE_PRIVATE);
     }
 
+    /** Only this app and System UI may read or write the configuration. */
+    private boolean trusted() {
+        String p = getCallingPackage();
+        return p != null && (p.equals(getContext().getPackageName()) || p.equals("com.android.systemui"));
+    }
+
     @Override public Bundle call(String method, String arg, Bundle extras) {
         Bundle out = new Bundle();
+        if (!trusted()) return out;
         if ("get".equals(method)) {
             out.putString("json", prefs().getString(GridConfig.KEY_CONFIG, ""));
             return out;

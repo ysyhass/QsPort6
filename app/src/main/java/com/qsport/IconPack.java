@@ -85,7 +85,7 @@ final class IconPack {
         if (icon == null) return null;
         int w = original.getIntrinsicWidth(), h = original.getIntrinsicHeight();
         icon = icon.mutate();
-        icon.setTint(colorOf(original)); // views that tint their icons still override this
+        icon.setTint(cachedColor(id, original)); // views that tint their icons still override this
         if (w <= 0 || h <= 0) return icon;
         LayerDrawable sized = new LayerDrawable(new Drawable[]{icon});
         sized.setLayerSize(0, w, h);
@@ -93,7 +93,19 @@ final class IconPack {
         return sized;
     }
 
-    /** Average colour of what the original actually draws; white if it draws nothing yet. */
+    private static final Map<Integer, Integer> colors = new HashMap<>();
+
+    private static int cachedColor(int id, Drawable d) {
+        synchronized (colors) {
+            Integer c = colors.get(id);
+            if (c != null) return c;
+        }
+        int c = colorOf(d);
+        synchronized (colors) { colors.put(id, c); }
+        return c;
+    }
+
+    /** Average colour of what the original draws; white if it draws nothing yet. */
     private static int colorOf(Drawable d) {
         Bitmap b = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
         d.setBounds(0, 0, 24, 24);

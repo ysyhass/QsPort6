@@ -52,15 +52,6 @@ final class QsPanelHook {
     static Object sceneViewModel() { return sceneViewModel; }
 
     /** Runs the original Compose attach (used for edit mode, which only exists in the Compose panel). */
-    static void attachCompose(Object controller) {
-        try {
-            bypass = true;
-            java.lang.reflect.Method m = controller.getClass().getDeclaredMethod("attachComposeView");
-            m.setAccessible(true);
-            m.invoke(controller);
-        } catch (Throwable t) { LegacyPanel.log("compose attach failed: " + t); }
-        finally { bypass = false; }
-    }
     private static volatile boolean bypass;
     private static final Map<Object, LegacyPanel> PANELS = new WeakHashMap<>();
 

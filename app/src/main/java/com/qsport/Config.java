@@ -18,25 +18,15 @@ final class Config {
     /** Space above the panel for the header (clock/date/status icons), in dp. Tune to your device. */
     /** Used only if the header view cannot be found; normally the panel starts below the date/buttons row. */
     static final int PANEL_TOP_PADDING_DP = 112;
-    static final int COLUMNS = 4;
-    static final int ROWS_PER_PAGE = 3;
     // ---- One UI 6 (system A) metrics, taken from its SystemUI ----
     static final int A_TILE_WIDTH_DP = 70;            // tile_expanded_width
-    static final int A_TILE_HEIGHT_DP = 88;           // tile_expanded_height
-    static final float A_SIDE_PADDING_RATIO = 0.0192f; // TileLayout side margin = panel width * ratio
-    static final int A_PAGED_LAYOUT_HEIGHT_DP = 320;  // paged_tile_layout_height
-    static final int A_PAGED_TOP_PADDING_DP = 18;     // paged_tile_bar_top_padding
     static final int A_PAGE_INDICATOR_HEIGHT_DP = 17; // sec_qs_panel_page_indicator_container_height
     static final int BRIGHTNESS_TRACK_DP = 26;        // used if the notification slider's thickness can't be read
     static final int BRIGHTNESS_TRACK_EXTRA_DP = 3;   // added on top, raise for a fatter slider
     static final int LAND_COLUMNS = 7;                // landscape: one row of tiles, like One UI 6
     static final float LAND_SIDE_FRACTION = 0.05f;    // landscape side margin, share of screen width
-    static final float CLOCK_TO_DATE_SCALE = 1.1f;    // notification panel time, relative to the date
     static final int ICON_GLYPH_INSET_DP = 2;         // empty space inside the header icons
     static final int A_BRIGHTNESS_HEIGHT_DP = 34;     // brightness_slider_height
-    static final float A_BRIGHTNESS_SIDE_RATIO = 0.0555f; // qs_brightness_bar_side_padding_ratio
-    static final int A_BRIGHTNESS_TOP_DP = 8;         // qs_brightness_margin_top
-    static final int A_BRIGHTNESS_BOTTOM_DP = 16;     // qs_brightness_margin_bottom
     static final int A_BRIGHTNESS_ICON_DP = 24;       // brightness_slider_icon_size
     static final int A_BRIGHTNESS_ICON_START_DP = 12;
     // ---- One UI 6 separate-mode QS panel layout (from reference + A resources) ----

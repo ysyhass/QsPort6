@@ -71,9 +71,6 @@ public final class OneUICompatibility {
         return version >= 7 && version <= 9;
     }
 
-    public static boolean isPrimaryTarget() {
-        return getStatus() == SUPPORTED;
-    }
 
     public static String getVersionName() {
         int version = getVersion();

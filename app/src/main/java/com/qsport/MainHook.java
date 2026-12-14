@@ -35,7 +35,7 @@ public class MainHook implements IXposedHookZygoteInit,
 
         int version = OneUICompatibility.getVersion();
 
-        compatible = version >= 7;
+        compatible = OneUICompatibility.isSupported();
         compatibilityChecked = true;
 
         XposedBridge.log("[QsPort] Detected: "

@@ -248,6 +248,9 @@ Version bump: change versionName and versionCode in app/build.gradle. The versio
 
 ## 15. Known issues and dead code (found by reading source, not by running)
 
+Status after the fix pass (unreleased): 1 keys untracked and ignored, but still in git history, so the key should be rotated. 2, 3, 4, 5 (attachCompose and isPrimaryTarget), 6, 8, 10, 14 fixed. 7 libs.versions.toml removed; the JDK and build-tools versions were left as they are. 9 colour cache added; the swapped drawable is still rebuilt. 5 wideRow parameter and the TileEditor ripple duplicate left. 11, 12, 13 open: they need a device or a design decision.
+
+
 Ordered by importance.
 1. Signing keystores are committed. qsport-release.jks, test-release.jks and keystore.base64 are tracked by git (confirmed with git ls-files). If the repository is public, the release signing material is exposed. The release workflow reads its secrets from GitHub, so the copies in the repository are not needed. Recommended: rotate the release key if the repository was public, remove the files from the index and from history, and add a .gitignore. The PrepTalk git add step would also pick up build and .gradle output, because there is no .gitignore.
 2. NotificationPort.size looks up header text ids in package android instead of com.android.systemui, so the card header font sizes probably never change.

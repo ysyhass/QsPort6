@@ -75,10 +75,6 @@ final class LegacyPanel {
     private Method flowGet;
     private ViewTreeObserver.OnPreDrawListener preDraw;
     private float lastLogged = -2f;
-    private Map<Object, Object> aCollapsible, aNonCollapsible, aSlidable;
-    private java.lang.reflect.Constructor<?> rectCtor;
-    private ViewTreeObserver.OnPreDrawListener areaListener;
-    private String areaSig = "";
     private View brightnessWrap;
     private Object controller;
     private Object brightnessBar;
@@ -86,11 +82,10 @@ final class LegacyPanel {
     private ContentObserver cfgObserver;
     private static volatile GridConfig lastCfg = new GridConfig();
     private final Runnable rebuildNow = new Runnable() { @Override public void run() {
-        if (!alive || editing || panelView == null) return;
+        if (!alive || panelView == null) return;
         detachViews();
         try { attach(); lastCount = tileCount(); } catch (Throwable t) { log("rebuild failed: " + t); }
     }};
-    private boolean editing;
     private int cellShrink, builtRows;
     private boolean portraitOverflow, iconsHidden;
     private View fitBody;
@@ -758,7 +753,6 @@ final class LegacyPanel {
             try { ctx.getContentResolver().unregisterContentObserver(cfgObserver); } catch (Throwable ignored) { }
             cfgObserver = null;
         }
-        removeAreas();
         if (brightnessObserver != null) {
             try { ctx.getContentResolver().unregisterContentObserver(brightnessObserver); } catch (Throwable ignored) { }
             brightnessObserver = null;
@@ -853,14 +847,6 @@ final class LegacyPanel {
                     Object v = flowGet.invoke(flow);
                     float e = v instanceof Number ? ((Number) v).floatValue() : 1f;
                     if (Math.abs(e - lastLogged) > 0.25f) { lastLogged = e; log("expansion=" + e); }
-                    if (editing) {
-                        if (e < 0.05f) { // shade closed: drop the Compose edit view and bring the panel back
-                            editing = false;
-                            for (int i = root.getChildCount() - 1; i >= 0; i--) if (root.getChildAt(i) != panelView) root.removeViewAt(i);
-                            col.setVisibility(View.VISIBLE);
-                        }
-                        return true;
-                    }
                     float a = clamp((e - 0.25f) / 0.75f);
                     col.setAlpha(a);
                     col.setVisibility(a <= 0.01f ? View.INVISIBLE : View.VISIBLE);
@@ -873,60 +859,10 @@ final class LegacyPanel {
 
     // ---------------- swipe areas (B's own gesture system) ----------------
 
-    @SuppressWarnings("unchecked")
-    private void installAreas() {
-        try {
-            Class<?> rect = cl.loadClass("androidx.compose.ui.geometry.Rect");
-            rectCtor = rect.getConstructor(float.class, float.class, float.class, float.class);
-            aCollapsible = (Map<Object, Object>) fieldOf(adapter, "collapsibleAreas");
-            aNonCollapsible = (Map<Object, Object>) fieldOf(adapter, "nonCollapsibleAreas");
-            aSlidable = (Map<Object, Object>) fieldOf(adapter, "slidableAreas");
-        } catch (Throwable t) {
-            log("swipe areas unavailable: " + t);
-            return;
-        }
-        areaSig = "";
-        areaListener = new ViewTreeObserver.OnPreDrawListener() {
-            @Override public boolean onPreDraw() { try { updateAreas(); } catch (Throwable ignored) { } return true; }
-        };
-        root.getViewTreeObserver().addOnPreDrawListener(areaListener);
-        root.post(new Runnable() { @Override public void run() { try { updateAreas(); } catch (Throwable ignored) { } } });
-    }
 
-    private static Object fieldOf(Object o, String name) throws Exception {
-        Field f = o.getClass().getDeclaredField(name);
-        f.setAccessible(true);
-        return f.get(o);
-    }
 
-    private Object rect(float l, float t, float r, float b) throws Exception { return rectCtor.newInstance(l, t, r, b); }
 
-    private void updateAreas() throws Exception {
-        if (aCollapsible == null || pager == null || brightnessWrap == null || root.getWidth() == 0) return;
-        int[] o = new int[2], p = new int[2], br = new int[2];
-        root.getLocationOnScreen(o); pager.getLocationOnScreen(p); brightnessWrap.getLocationOnScreen(br);
-        float L = o[0], T = o[1], R = L + root.getWidth(), B = T + root.getHeight();
-        float pl = p[0], pt = p[1], pr = pl + pager.getWidth(), pb = pt + pager.getHeight();
-        float bl = br[0], bt = br[1], brr = bl + brightnessWrap.getWidth(), bb = bt + brightnessWrap.getHeight();
-        String sig = L + "," + T + "," + R + "," + B + "," + pl + "," + pt + "," + pr + "," + pb + "," + bt;
-        if (sig.equals(areaSig)) return;
-        areaSig = sig;
-        aCollapsible.put("qsport", rect(L, T, R, B));              // swipe up anywhere collapses
-        aNonCollapsible.put("qsport_brightness", rect(bl, bt, brr, bb)); // ...except on the brightness slider
-        aSlidable.put("qsport_top", rect(L, T, R, pt));            // swipe sideways back to the notification panel
-        aSlidable.put("qsport_bottom", rect(L, pb, R, B));         // (everything except the tile pager itself)
-        aSlidable.put("qsport_left", rect(L, pt, pl, pb));
-        aSlidable.put("qsport_right", rect(pr, pt, R, pb));
-    }
 
-    private void removeAreas() {
-        if (areaListener != null) { try { root.getViewTreeObserver().removeOnPreDrawListener(areaListener); } catch (Throwable ignored) { } areaListener = null; }
-        try {
-            if (aCollapsible != null) aCollapsible.remove("qsport");
-            if (aNonCollapsible != null) aNonCollapsible.remove("qsport_brightness");
-            if (aSlidable != null) for (String k : new String[]{"qsport_top", "qsport_bottom", "qsport_left", "qsport_right"}) aSlidable.remove(k);
-        } catch (Throwable ignored) { }
-    }
 
     /** Swipe up: separate mode goes back to the notification panel (SecPanelSplitHelper state 1), otherwise the shade closes. */
     private void goToNotificationPanel() {
@@ -1192,7 +1128,11 @@ final class LegacyPanel {
         } catch (Throwable t) { log("add tiles " + t); }
     }
 
-    private void publishTiles(List<Object> tiles, Method getSpec, Method getState) {
+    private void publishTiles(final List<Object> tiles, final Method getSpec, final Method getState) {
+        new Thread(new Runnable() { @Override public void run() { publishTilesNow(tiles, getSpec, getState); } }).start();
+    }
+
+    private void publishTilesNow(List<Object> tiles, Method getSpec, Method getState) {
         try {
             org.json.JSONArray arr = new org.json.JSONArray();
             for (Object t : tiles) {
@@ -1216,10 +1156,7 @@ final class LegacyPanel {
             }
             final Bundle extras = new Bundle();
             extras.putString("tiles", arr.toString());
-            new Thread(new Runnable() { @Override public void run() {
-                try { ctx.getContentResolver().call(GridConfig.URI, "publishTiles", null, extras); }
-                catch (Throwable t) { log("publish tiles " + t); }
-            }}).start();
+            ctx.getContentResolver().call(GridConfig.URI, "publishTiles", null, extras);
         } catch (Throwable t) { log("publish tiles " + t); }
     }
 

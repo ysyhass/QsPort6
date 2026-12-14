@@ -350,7 +350,7 @@ final class NotificationPort {
     }
 
     private static void size(View card, String name, float sp, int weight) {
-        View v = card.findViewById(card.getResources().getIdentifier(name, "id", "android"));
+        View v = card.findViewById(card.getResources().getIdentifier(name, "id", "com.android.systemui"));
         if (!(v instanceof TextView)) return;
         ((TextView) v).setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         ((TextView) v).setTypeface(face(weight));
