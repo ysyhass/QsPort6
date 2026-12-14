@@ -84,6 +84,14 @@ public class TileEditorActivity extends Activity {
     private int dp(float v) { return Ui.dp(this, v); }
     private int color(int res) { return getColor(res); }
 
+    /** The editor is part of the quick settings panel, so it is always dark too. */
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        android.content.res.Configuration c = new android.content.res.Configuration(base.getResources().getConfiguration());
+        c.uiMode = (c.uiMode & ~android.content.res.Configuration.UI_MODE_NIGHT_MASK) | android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        super.attachBaseContext(base.createConfigurationContext(c));
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);

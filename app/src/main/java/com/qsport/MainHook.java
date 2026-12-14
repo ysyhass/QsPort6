@@ -166,6 +166,8 @@ public class MainHook implements IXposedHookZygoteInit,
 
         XposedBridge.log("[QsPort] Installing System UI hooks.");
 
+        IconPack.install();
+
         if (Config.USE_LEGACY_PANEL) {
             QsPanelHook.install(lp.classLoader);
         }

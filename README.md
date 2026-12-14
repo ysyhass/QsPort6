@@ -16,7 +16,7 @@ After updating the module restart System UI again. Delete the old project folder
 **1. Resource layer** (`Replacements.java`, `app/src/main/res`, generated from the two SystemUI APKs)
 Every resource that exists in both systems, belongs to the QS/notification families and differs is served from A at
 runtime (`XResources.setReplacement`): 47 dimens (radii, sizes, text sizes), 36 day/night colors and ~186 drawables
-(tile icons, slider, buttons). Day/night follows the system theme.
+(tile icons, slider, buttons). The panel and the tile editor are always dark; they use the dark color of the notification cards but have their own color settings.
 
 **2. Tile editor** (`TileEditorActivity`, `GridConfig`, `ConfigProvider`)
 A port of the One UI 6 button editor. Open it with the **pencil button on the quick settings panel**: the shade closes and the editor
@@ -51,6 +51,10 @@ One UI 6 separate-mode panel:
 - Portrait scrolls only with 4 tile rows. With fewer rows, spacing tightens so they fit.
 - Landscape uses one row of tiles, can scroll, and puts edit, power and settings next to the battery icons.
 - The app tells you when a newer GitHub release is available.
+
+## Icons
+
+System UI icons are swapped for the bundled One UI icons (from oneui-icons) by name, see `IconPack`. Icons without a match, status bar level icons and icons drawn by other apps are unchanged. The panel and tile editor are always dark.
 
 ## Configuration (`app/src/main/java/com/qsport/Config.java`, rebuild after changing)
 - `APPLY_DIMENS / APPLY_COLORS / APPLY_DRAWABLES` resource layer switches

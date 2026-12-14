@@ -1045,14 +1045,9 @@ final class LegacyPanel {
 
     // ---------------- helpers ----------------
 
-    private boolean night() {
-        return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-    }
-
-    /** Same color the notification cards use. */
+    /** The quick settings panel is always dark, whatever the system theme is. It has its own colors and only borrows the dark color of the notification cards. */
     private int cardColor() {
-        return night() ? colorRes("notification_material_background_color_dark", 0x4D000000)
-                       : colorRes("notification_material_background_color", 0x8CFFFFFF);
+        return colorRes("notification_material_background_color_dark", 0x4D000000);
     }
 
     private LinearLayout card() {
@@ -1251,11 +1246,18 @@ final class LegacyPanel {
         } catch (Throwable t) { return ""; }
     }
 
+    private Resources nightRes;
+
+    /** Colors always come from the dark (night) resources of System UI. */
     private int colorRes(String name, int fallback) {
         try {
-            Resources r = ctx.getResources();
-            int id = r.getIdentifier(name, "color", PKG);
-            return id == 0 ? fallback : r.getColor(id, ctx.getTheme());
+            if (nightRes == null) {
+                Configuration c = new Configuration(ctx.getResources().getConfiguration());
+                c.uiMode = (c.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) | Configuration.UI_MODE_NIGHT_YES;
+                nightRes = ctx.createConfigurationContext(c).getResources();
+            }
+            int id = nightRes.getIdentifier(name, "color", PKG);
+            return id == 0 ? fallback : nightRes.getColor(id, null);
         } catch (Throwable t) { return fallback; }
     }
 
