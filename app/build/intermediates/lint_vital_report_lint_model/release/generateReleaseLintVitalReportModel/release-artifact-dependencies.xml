@@ -1,8 +1,0 @@
-<dependencies>
-  <compile
-      roots=":@@:xposed-api::release">
-    <dependency
-        name=":@@:xposed-api::release"
-        simpleName="artifacts::xposed-api"/>
-  </compile>
-</dependencies>

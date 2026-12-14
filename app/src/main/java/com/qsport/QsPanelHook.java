@@ -103,6 +103,7 @@ final class QsPanelHook {
             BlurBridge.install(cl);
             BlurBridge.installVolumeMotion();
             NotificationPort.install(cl);
+            PowerMenuPort.install();
 
             try {
                 // One UI's own "Device control | Media output" bar, forced on under the brightness slider

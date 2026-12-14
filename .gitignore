@@ -1,0 +1,23 @@
+# Gradle and Android build output
+build/
+app/build/
+.gradle/
+*.apk
+*.aab
+*.dex
+*.class
+*.flat
+*.lock
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.cxx/
+# system and temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak
+*~

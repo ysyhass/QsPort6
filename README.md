@@ -5,6 +5,9 @@ Primary target: Samsung Galaxy S23, One UI 9.0 / Android 17. One UI 7 and 8 are 
 (see `OneUICompatibility`). Expect bugs and crashes. LSPosed is recommended over Vector because LSPosed has an automatic
 safe mode when something breaks.
 
+## Requirements
+Android 9 or newer (minSdk 28) with LSPosed or Vector. Build with JDK 17. There are no runtime dependencies. The Xposed API is a compile-only stub.
+
 ## Build and install
 ```
 ./gradlew assembleDebug        # or assembleRelease
@@ -15,16 +18,22 @@ After updating the module restart System UI again. Delete the old project folder
 ## What it does
 **1. Resource layer** (`Replacements.java`, `app/src/main/res`, generated from the two SystemUI APKs)
 Every resource that exists in both systems, belongs to the QS/notification families and differs is served from A at
-runtime (`XResources.setReplacement`): 47 dimens (radii, sizes, text sizes), 36 day/night colors and ~186 drawables
+runtime (`XResources.setReplacement`): 71 dimens (radii, sizes, text sizes), 59 day/night colors and 186 drawables
 (tile icons, slider, buttons). The panel and the tile editor are always dark; they use the dark color of the notification cards but have their own color settings.
 
 **2. Tile editor** (`TileEditorActivity`, `GridConfig`, `ConfigProvider`)
 A port of the One UI 6 button editor. Open it with the **pencil button on the quick settings panel**: the shade closes and the editor
 appears over a full-screen blur. Your buttons are above the divider and every other available System UI and app tile is below it
-(side by side in landscape). Touch and hold to drag; dragging a new tile in adds it to System UI. The pill at the top sets the grid
+(side by side in landscape). Touch and hold to drag; dragging a new tile in adds it to System UI. Below the divider you also get tiles from installed apps. The pill at the top sets the grid
 (3-5 columns, 2-4 rows). Open the quick settings panel once after a restart so the tile list can load.
 
 **Volume panel**: One UI 6 slider sizes, corner radius and colors are applied. Layout and animations stay One UI 9.
+
+**Notification shade**: notification icons are round, card text uses One UI 6 sizes, the time and date use the One UI 6 font, and the footer has a gear with Notification settings on the left and a small Clear pill on the right. Colors and behavior stay System UI's own.
+
+**Android blur**: the app's Use Android blur switch replaces Samsung blur behind quick settings, notifications and the tile editor. The module records System UI's blur so the tile editor can match it.
+
+**Volume panel animation**: a short settle animation when the volume panel opens.
 
 **3. Legacy QS panel** (`QsPanelHook`, `LegacyPanel`, `Config.USE_LEGACY_PANEL`)
 B draws its QS panel with Compose. The module skips it and puts a View-based panel in its place, laid out like the
@@ -50,19 +59,25 @@ One UI 6 separate-mode panel:
 
 - Portrait scrolls only with 4 tile rows. With fewer rows, spacing tightens so they fit.
 - Landscape uses one row of tiles, can scroll, and puts edit, power and settings next to the battery icons.
-- The app tells you when a newer GitHub release is available.
+- The app tells you when a newer GitHub release is available, shows the changelog of the installed or the new version, and sends one notification per new version when you open it.
 
 ## Icons
 
 System UI icons are swapped for the bundled One UI icons (from oneui-icons) by name, see `IconPack`. Icons without a match, status bar level icons and icons drawn by other apps are unchanged. The panel and tile editor are always dark.
 
+## Power menu
+
+The power button opens One UI 9s own power menu, restyled: icons are One UI 6 squircles tinted with each action colour, and the side button settings pill uses One UI 6 sizes (180x36dp, 15sp text). Layout otherwise stays One UI 9.
+
 ## Configuration (`app/src/main/java/com/qsport/Config.java`, rebuild after changing)
 - `APPLY_DIMENS / APPLY_COLORS / APPLY_DRAWABLES` resource layer switches
-- `USE_LEGACY_PANEL` turn the custom panel off to get B's Compose panel back
-- `PANEL_TOP_PADDING_DP` (fallback), `COLUMNS`, `ROWS_PER_PAGE`, `SIDE_MARGIN_DP`, `BOTTOM_PADDING_DP`, `GRID_*`,
+- `USE_LEGACY_PANEL` turn the custom panel off to get B's Compose panel back. This also turns off the blur, notification and volume tweaks, which are installed alongside it
+- `PANEL_TOP_PADDING_DP` (fallback), `SIDE_MARGIN_DP`, `BOTTOM_PADDING_DP`, `GRID_*`,
   `WIDE_TILE_*`, `CARD_*` layout values
 - `TOP_SPECS / MINI_SPECS / BOTTOM_SPECS` which tiles go in the wide / mini / bottom slots. Matched against the tile spec and
   label (lower-case, "contains"). Everything else goes into the grid
+
+Columns and rows are set in the tile editor and stored by the app, so they are not in Config.java.
 
 ## Troubleshooting
 LSPosed log lines start with `[QsPort]`:
@@ -74,7 +89,7 @@ LSPosed log lines start with `[QsPort]`:
 - `config unavailable, using last one` / `publish tiles ...` means System UI could not reach the module's provider (the editor will show no tiles / not apply). Make sure the app is not put to sleep or force-stopped
 
 ## Known limitations
-- Only the QS panel is ported. The header, media player, detail panels and the QQS row are B's.
+- Only the QS panel is ported in full. The date and buttons row, media player, detail panels and QQS row are still B's (only the clock and date get the One UI 6 font). The notification shade is restyled only where listed above.
 - The brightness detail (dots menu) is opened by SystemUI's own bar. It may rely on the Compose panel and not show everything when the Compose panel is skipped.
 - The fallback slider (only used if the stock bar fails) writes `screen_brightness` (0-255) directly and its dots open Display settings.
 - Layout is tuned for 1080x2340 phones. Tablets and folds are not handled.
