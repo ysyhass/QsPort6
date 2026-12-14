@@ -1,5 +1,10 @@
 # QSPort6 Changelog
 
+## Unreleased
+
+### Fixed
+- Power menu icons show a squircle: the coloured circle inside each icon is removed so it no longer covers the squircle
+
 ## v4.5.5
 
 ### Fixed

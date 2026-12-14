@@ -106,7 +106,12 @@ final class PowerMenuPort {
         }
     }
 
-    /** Squircle behind the icon, tinted with the action colour. System UI may reset the background, so it is reapplied before a draw. */
+    /** Original icon drawable per icon (System UI's own, before we swap it for the glyph). */
+    private static final java.util.Map<ImageView, Drawable> originals = new java.util.WeakHashMap<>();
+    /** White glyph only, without the coloured circle, per icon. */
+    private static final java.util.Map<ImageView, Drawable> glyphs = new java.util.WeakHashMap<>();
+
+    /** Squircle behind the icon, in the action colour, with the glyph on top. The coloured circle is removed so it cannot cover the squircle. */
     private static void squircle(final ImageView icon) {
         Integer color = tints.get(icon);
         if (color == null) {
@@ -118,25 +123,54 @@ final class PowerMenuPort {
                 LegacyPanel.log("power icon drawable: " + (d == null ? "none" : d.getClass().getName()));
             }
         }
-        apply(icon, color);
+        if (!originals.containsKey(icon) && icon.getDrawable() != null) originals.put(icon, icon.getDrawable());
+        Drawable glyph = glyphs.get(icon);
+        if (glyph == null && originals.get(icon) != null) {
+            glyph = glyphOf(icon, originals.get(icon));
+            if (glyph != null) glyphs.put(icon, glyph);
+        }
+        apply(icon, color, glyph);
         if (watched.add(icon)) {
             icon.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override public boolean onPreDraw() {
                     Integer c = tints.get(icon);
-                    if (c != null && !(icon.getBackground() instanceof InsetDrawable)) apply(icon, c);
+                    Drawable g = glyphs.get(icon);
+                    if (c != null && (!(icon.getBackground() instanceof InsetDrawable) || (g != null && icon.getDrawable() != g))) apply(icon, c, g);
                     return true;
                 }
             });
         }
     }
 
-    private static void apply(ImageView icon, int color) {
+    private static void apply(ImageView icon, int color, Drawable glyph) {
         Drawable sq = MainHook.moduleDrawable("oneui6_squircle", null);
-        if (sq == null) return;
-        sq = sq.mutate();
-        sq.setTint(color);
-        icon.setBackground(new InsetDrawable(sq, dp(icon, SQUIRCLE_INSET_DP)));
+        if (sq != null) {
+            sq = sq.mutate();
+            sq.setTint(color);
+            icon.setBackground(new InsetDrawable(sq, dp(icon, SQUIRCLE_INSET_DP)));
+        }
+        if (glyph != null && icon.getDrawable() != glyph) icon.setImageDrawable(glyph);
         icon.setClipToOutline(false); // stop System UI clipping the icon to a circle
+    }
+
+    /** Keeps only the white pixels of the icon. Returns null if the icon is not white on a coloured circle, so System UI's own icon stays. */
+    private static Drawable glyphOf(ImageView icon, Drawable d) {
+        int w = Math.max(1, d.getIntrinsicWidth()), h = Math.max(1, d.getIntrinsicHeight());
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        d.setBounds(0, 0, w, h);
+        d.draw(new Canvas(b));
+        int opaque = 0, kept = 0;
+        for (int x = 0; x < w; x++) {
+            for (int y = 0; y < h; y++) {
+                int px = b.getPixel(x, y);
+                if (Color.alpha(px) < 128) continue;
+                opaque++;
+                int min = Math.min(Color.red(px), Math.min(Color.green(px), Color.blue(px)));
+                if (min >= 200) kept++; else b.setPixel(x, y, 0);
+            }
+        }
+        if (opaque == 0 || kept * 20 < opaque) { b.recycle(); return null; }
+        return new android.graphics.drawable.BitmapDrawable(icon.getResources(), b);
     }
 
     private static int tintOf(ImageView icon) {
