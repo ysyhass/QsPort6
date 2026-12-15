@@ -61,6 +61,23 @@ One UI 6 separate-mode panel:
 - Landscape uses one row of tiles, can scroll, and puts edit, power and settings next to the battery icons.
 - The app tells you when a newer GitHub release is available, shows the changelog of the installed or the new version, and sends one notification per new version when you open it.
 
+## Companion app (MainActivity)
+ 
+MainActivity is the launcher screen of the app (package com.qsport.oneui6qs). It hooks nothing and never runs inside System UI. It shows status, checks for updates and saves one setting. The screen is built in code: there is no layout XML, and the only string resource is app_name.
+ 
+- **Module status:** reads the tile count and the last publish time from the qsport_config preferences. It shows Active in System UI once System UI has published tiles, and Waiting for System UI otherwise.
+- **Device:** shows the One UI version and whether it is the primary target (One UI 9), experimental (One UI 7 and 8), or unsupported. The hooks run only on One UI 7 to 9.
+- **Updates:** on resume, if no check has succeeded yet, it asks GitHub for the latest release (no token, no API). If a newer version exists it shows that version changelog and posts one notification per version. On Android 13 and later it asks for notification permission first. The download button opens the releases/latest page.
+- **Use Android blur:** saves androidBlur in the config and notifies the config URI, so System UI applies the change.
+- **Tile editor card:** a text card explaining that the editor opens from the pencil button in quick settings. MainActivity does not start the editor itself.
+- **Fixed text:** Getting started, What you get, the support notice and the version footer are plain strings in MainActivity.java.
+ 
+Lifecycle: onCreate sets the status and navigation bar colours and hides the action bar. onResume rebuilds the whole screen, so the status is fresh after returning from the editor or LSPosed, and it starts the update check when needed.
+ 
+Data: MainActivity reads and writes the qsport_config preferences directly, because it runs in the same process. It does not use ConfigProvider. System UI writes the tile list and the last publish time, and the app only reads them.
+ 
+Gap: the What you get list does not mention the power menu restyle (AGENTS.md section 15, item 19).
+ 
 ## Icons
 
 System UI icons are swapped for the bundled One UI icons (from oneui-icons) by name, see `IconPack`. Icons without a match, status bar level icons and icons drawn by other apps are unchanged. The panel and tile editor are always dark.
@@ -71,7 +88,7 @@ The power button opens One UI 9s own power menu, restyled: icons are One UI 6 sq
 
 ## Configuration (`app/src/main/java/com/qsport/Config.java`, rebuild after changing)
 - `APPLY_DIMENS / APPLY_COLORS / APPLY_DRAWABLES` resource layer switches
-- `USE_LEGACY_PANEL` turn the custom panel off to get B's Compose panel back. This also turns off the blur, notification and volume tweaks, which are installed alongside it
+- `USE_LEGACY_PANEL` turn the custom panel off to get B's Compose panel back. This also turns off the blur, notification, volume and power menu tweaks, which are installed alongside it
 - `PANEL_TOP_PADDING_DP` (fallback), `SIDE_MARGIN_DP`, `BOTTOM_PADDING_DP`, `GRID_*`,
   `WIDE_TILE_*`, `CARD_*` layout values
 - `TOP_SPECS / MINI_SPECS / BOTTOM_SPECS` which tiles go in the wide / mini / bottom slots. Matched against the tile spec and

@@ -1,7 +1,0 @@
-de.robv.android.xposed.stub.xposed-api-pngs-0 /data/data/com.termux/files/home/QsPort/xposed-api/build/generated/res/pngs/release
-de.robv.android.xposed.stub.xposed-api-resValues-1 /data/data/com.termux/files/home/QsPort/xposed-api/build/generated/res/resValues/release
-de.robv.android.xposed.stub.xposed-api-mergeReleaseResources-2 /data/data/com.termux/files/home/QsPort/xposed-api/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
-de.robv.android.xposed.stub.xposed-api-mergeReleaseResources-3 /data/data/com.termux/files/home/QsPort/xposed-api/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
-de.robv.android.xposed.stub.xposed-api-release-4 /data/data/com.termux/files/home/QsPort/xposed-api/build/intermediates/merged_res/release/mergeReleaseResources
-de.robv.android.xposed.stub.xposed-api-main-5 /data/data/com.termux/files/home/QsPort/xposed-api/src/main/res
-de.robv.android.xposed.stub.xposed-api-release-6 /data/data/com.termux/files/home/QsPort/xposed-api/src/release/res

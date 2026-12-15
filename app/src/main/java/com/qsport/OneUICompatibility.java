@@ -106,7 +106,7 @@ public final class OneUICompatibility {
                         + "incompatible, or incorrectly styled.";
 
             default:
-                return "QSport requires One UI 7 or newer. "
+                return "QSport supports One UI 7, 8 and 9 only. "
                         + "The module will refuse to hook System UI "
                         + "on this device.";
         }

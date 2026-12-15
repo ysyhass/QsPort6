@@ -21,4 +21,7 @@ Thumbs.db
 *.tmp
 *.bak
 *~
-# release signing material: never commitn*.jksnkeystore.base64n
+# release signing material: never commit
+*.jks
+*.keystore
+keystore.base64

@@ -46,7 +46,7 @@ public class MainHook implements IXposedHookZygoteInit,
 
         if (!compatible) {
             XposedBridge.log("[QsPort] BLOCKED: "
-                    + "One UI 7 or newer is required. "
+                    + "Supported: One UI 7, 8 and 9. Detected: " + OneUICompatibility.getVersionName() + ". "
                     + "No hooks or resource replacements will be applied.");
         }
 

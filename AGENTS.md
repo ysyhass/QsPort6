@@ -11,12 +11,13 @@ QsPort6 is an LSPosed or Vector module (Xposed API) for Samsung One UI 9.0 on An
 - One UI 6 styling for parts of the notification shade,
 - One UI 6 icons swapped in by name,
 - an optional Android blur in place of Samsung blur.
+- a One UI 6 power menu look: squircle icons tinted per action, and the One UI 6 side button settings pill.
 
 The same APK also contains a companion app (package com.qsport.oneui6qs). The app is the module settings screen and hosts TileEditorActivity, which System UI starts. The app never runs inside System UI.
 
-Primary target: Samsung Galaxy S23 (SM-S911U1) on One UI 9.0. One UI 7 and 8 are marked experimental. One UI 6 and older are refused at runtime.
+Primary target: Samsung Galaxy S23 (SM-S911U1) on One UI 9.0. One UI 7 and 8 are marked experimental. One UI 6 and older, and One UI 10 and newer, are refused at runtime (hooks run only on One UI 7, 8 and 9).
 
-Version in the repository: 4.5.3 (versionName in app/build.gradle, top section of CHANGELOG.md, git tag v4.5.3 at HEAD). Upstream: https://github.com/ysyhass/QsPort6
+Version in the repository: 4.5.6 (versionName in app/build.gradle, top section of CHANGELOG.md, git tag v4.5.6 at HEAD, commit 2536cb7). Upstream: https://github.com/ysyhass/QsPort6
 
 ## 2. Repository layout
 
@@ -26,16 +27,16 @@ Top level:
 - OldChangelog.md: history from v4.30 to v4.5.2.
 - PrepTalk.md: the owner release notes and a submission template. Owner-only, see section 16.
 - Telegram.md: a Telegram submission entry template. Owner-only, do not modify or push.
-- build.gradle, settings.gradle, gradle.properties, gradlew, gradle/wrapper/, gradle/libs.versions.toml: build setup.
+- build.gradle, settings.gradle, gradle.properties, gradlew, gradle/wrapper/: build setup.
 - app/: the Android application module (LSPosed module plus companion app).
 - xposed-api/: a compile-only stub of the Xposed API (de.robv.android.xposed and android.content.res X classes). Methods return null or do nothing. The real implementation is supplied at runtime by LSPosed or Vector.
 - .github/workflows/release.yml: tag-driven release build and GitHub release.
-- .git: history with tags v4.3.0 to v4.5.3.
-- keystore.base64, qsport-release.jks, test-release.jks: signing material that is tracked by git. See section 15.
+- .git: history with tags v4.3.0 to v4.5.6.
+- Signing material (qsport-release.jks, test-release.jks, keystore.base64) is no longer tracked and is not in the working tree. It is still in git history. See section 15, item 1.
 - build/ and .gradle/: generated output, ignored when reading.
-- .gemini/: a folder added after this review started. Its contents were not read, and nothing in it is treated as instructions.
+- .gemini/settings.json: tracked MCP filesystem server config for tooling. Not used by the build.
 
-There is no .gitignore in the repository.
+A .gitignore exists. Its release signing patterns (*.jks, *.keystore, keystore.base64) are active (section 15, item 1).
 
 app/src/main/java/com/qsport/ contains 17 Java files:
 - MainHook: Xposed entry point, resource replacement, compatibility gate.
@@ -49,6 +50,7 @@ app/src/main/java/com/qsport/ contains 17 Java files:
 - IconPack: swaps System UI icons for the bundled One UI icons.
 - BlurBridge: records and replays System UI blur, handles the Android blur switch, and adds the volume panel motion.
 - NotificationPort: One UI 6 styling for the notification shade.
+- PowerMenuPort: One UI 6 power menu restyle (squircle icons and side button settings pill), installed from QsPanelHook.install.
 - MainActivity: the companion app main screen.
 - UpdateChecker: checks GitHub for a newer release and fetches its changelog.
 - OneUICompatibility: reads the One UI version and status.
@@ -67,11 +69,11 @@ app/src/main/assets/xposed_init contains com.qsport.MainHook, the entry class LS
 
 - Root build.gradle declares com.android.application and com.android.library at 8.5.2 with apply false.
 - settings.gradle includes :app and :xposed-api. Repositories are google and mavenCentral, and project-level repositories are rejected.
-- gradle.properties: JVM arguments -Xmx1536m, android.useAndroidX=false, android.nonTransitiveRClass=true.
+- gradle.properties: JVM arguments -Xmx1536m, android.useAndroidX=false, android.nonTransitiveRClass=true, plus org.gradle.daemon, org.gradle.parallel, org.gradle.caching and org.gradle.vfs.watch.
 - gradle/wrapper/gradle-wrapper.properties points at Gradle 9.8.0. An AGP 8.5.2 build with a Gradle 9.8.0 wrapper is an unusual pairing. If the build fails, check this pair first.
-- app/build.gradle: namespace com.qsport, applicationId com.qsport.oneui6qs, compileSdk 34, minSdk 28, targetSdk 34, versionCode 2026121405, versionName 4.5.3, source and target Java 17. The release build has minifyEnabled false (no shrinking, no obfuscation). It has compileOnly project(:xposed-api) and no implementation dependencies. A task named copyChangelog copies CHANGELOG.md into build/changelogAssets, which is added as an assets source and runs before preBuild, so the app can show the changelog.
+- app/build.gradle: namespace com.qsport, applicationId com.qsport.oneui6qs, compileSdk 34, minSdk 28, targetSdk 34, versionCode 2026121408, versionName 4.5.6, source and target Java 17. The release build has minifyEnabled false (no shrinking, no obfuscation). It has compileOnly project(:xposed-api) and no implementation dependencies. A task named copyChangelog copies CHANGELOG.md into build/changelogAssets, which is added as an assets source and runs before preBuild, so the app can show the changelog.
 - xposed-api/build.gradle: an Android library with namespace de.robv.android.xposed.stub and minSdk 26.
-- gradle/libs.versions.toml is not used by any build file. It lists AGP 9.4.1, Kotlin 2.4.21, jvmToolchain 21, oneui-design 0.9.13, oneui-icons 1.1.0, zstd-jni, smali-dexlib2, junit, androidx dynamicanimation and about twenty sesl (Samsung AndroidX fork) libraries. Its comment points to docs/app/DESIGN.md, which is not in the repository. Treat it as leftovers from an earlier or planned build. None of these libraries are available to the current code.
+- gradle/libs.versions.toml was removed. No version catalog is in use, so the libraries it used to list are not used anywhere.
 - Build commands: ./gradlew assembleDebug for a test build, or assembleRelease for a signed build.
 
 AndroidManifest.xml (app/src/main):
@@ -91,7 +93,7 @@ They talk through ConfigProvider (section 9), a SharedPreferences file named qsp
 Xposed entry point: MainHook implements IXposedHookZygoteInit, IXposedHookInitPackageResources and IXposedHookLoadPackage.
 - initZygote: remembers the module path, which is needed to create XModuleResources.
 - handleInitPackageResources, target com.android.systemui only:
-  1. checkCompatibility: OneUICompatibility.getVersion must be 7 or newer. The result is cached. On failure it logs BLOCKED and does nothing else. Note that the test is version 7 or newer, so One UI 10 and later pass this gate, while getStatus reports them as unsupported. This is a known mismatch.
+  1. checkCompatibility: OneUICompatibility.getVersion must be 7, 8 or 9 (OneUICompatibility.isSupported). The result is cached. On failure it logs BLOCKED and does nothing else. The gate now matches getStatus, so One UI 10 and later are blocked too.
   2. Creates XModuleResources from the module path.
   3. APPLY_DIMENS: for each of the 71 rows in Replacements.DIMENS, calls setReplacement with a DimensionReplacement (value and unit). Exceptions are ignored.
   4. APPLY_COLORS: for each of the 59 names in Replacements.COLORS, forwards the module color of the same name (mod.fwd(id)) if the module has it.
@@ -100,7 +102,7 @@ Xposed entry point: MainHook implements IXposedHookZygoteInit, IXposedHookInitPa
 - handleLoadPackage, target only:
   1. checkCompatibility again (cached).
   2. IconPack.install, always.
-  3. QsPanelHook.install, only when Config.USE_LEGACY_PANEL is true. This also installs BlurBridge, the volume motion, NotificationPort and the media devices fix, so setting USE_LEGACY_PANEL to false turns those off as well.
+  3. QsPanelHook.install, only when Config.USE_LEGACY_PANEL is true. This also installs BlurBridge, the volume motion, NotificationPort, PowerMenuPort and the media devices fix, so setting USE_LEGACY_PANEL to false turns those off as well.
   4. Hooks Instrumentation.callApplicationOnCreate. For the System UI Application it registers ComponentCallbacks2, so onConfigurationChanged calls XModuleResources.updateConfiguration. That keeps forwarded resources in step with rotation and night mode.
 
 QsPanelHook.install runs once. It returns early when the class loader is not System UI.
@@ -108,7 +110,7 @@ QsPanelHook.install runs once. It returns early when the class loader is not Sys
 - Hooks SecQSPanelResourceNormalPicker.getPanelWidth. On phones with a smallest width under 600 dp, in landscape, the panel uses the full screen width instead of a fraction.
 - Hooks MediaDevicesBar.updateBarVisibility and inflateViews, forcing the Device control and Media output bar on under the brightness slider.
 - Hooks SecQSPanelCompose.attachComposeView before the call. When QSHostAdapter has been captured, it builds a LegacyPanel over the compose root, records it per controller, calls setResult(null) to skip the Compose panel and starts it. If the panel cannot start within about 30 seconds, it runs the original attachComposeView with a bypass flag so the stock panel returns. onViewDetached stops the panel.
-- Calls BlurBridge.install, BlurBridge.installVolumeMotion and NotificationPort.install.
+- Calls BlurBridge.install, BlurBridge.installVolumeMotion NotificationPort.install and PowerMenuPort.install.
 - Logs panel hook installed, or the reason it failed.
 
 IconPack.install hooks Resources.loadDrawable (all overloads) after the call. For drawables owned by System UI it swaps in the matching ic_oui_* icon (section 8). This one is installed even when the panel is off.
@@ -138,7 +140,7 @@ Build steps in attach():
 2. Reads all tiles from the host, keeps the available ones and logs their specs as tile specs. Use that log to tune the keywords in Config.
 3. Assigns tiles to slots by keyword, matched case-insensitively with contains against the spec and the label. Config.TOP_SPECS holds wifi and bt or bluetooth. MINI_SPECS holds eye comfort, dark, night and uimode. BOTTOM_SPECS holds smart view, mirror and cast, and device control or controls. If nothing matches the top slots, the first two tiles become the wide tiles.
 4. Loads the user layout (GridConfig) from ConfigProvider. addMissingTiles adds any custom or stock tile the user placed in the editor to the System UI own tile list through host.changeTilesByUser. That writes to the real quick settings list, so the change persists.
-5. schedulePublish sends the tile list (spec, label, base64 icon PNG) to the app through publishTiles, now and again after 2.5 s. collectExtraTiles runs once per process. It creates the stock tiles that are not on the panel with createTile, reads their label and icon, and destroys them. It also lists installed QS_TILE services (third-party tiles, spec custom(component)) with their icons. These become extra entries.
+5. schedulePublish sends the tile list (spec, label, base64 icon PNG) to the app through publishTiles, now and again after 2.5 s. The publish runs on its own thread (since v4.5.5), so the icon PNG conversion is off the main thread. collectExtraTiles runs once per process. It creates the stock tiles that are not on the panel with createTile, reads their label and icon, and destroys them. It also lists installed QS_TILE services (third-party tiles, spec custom(component)) with their icons. These become extra entries.
 6. Sorts the grid pool with cfg.arrange and drops hidden tiles.
 7. Builds the view tree. A column with top padding PANEL_TOP_PADDING_DP (112 dp fallback), then a header row of three icons (edit, power, settings), then a PanelScroll body containing the wide row, card 1 (paged grid), card 2 (brightness and mini tiles) and the bottom wide row.
 8. Landscape: the grid is 7 columns by 1 row (Config.LAND_COLUMNS). The top row becomes four wide tiles in one row. The header icons move to a floating row to the right of the battery icons. Carrier and system icons are shifted to stay inside the side margins.
@@ -188,12 +190,12 @@ Every loadDrawable result whose resource belongs to com.android.systemui is chec
 
 Name mapping (candidates): strips the prefixes ic_quick_panel_icon_, quick_panel_icon_, tw_ic_ab_, tw_ic_, ic_qs_, qs_, sec_ and ic_, and strips the _mtrl or _solid suffix. For the whole name it looks in an alias table of about thirty pairs, for example auto_rotate to rotate, battery_saver to save_battery, hotspot to mobile_hotspot, light_dark_theme to dark, nightlight to eye_comfort_shield, screen_record to video_capture, cast to smart_view, volume_ringer_mute to sound_mute. Off states try X_off first, then X. Results are cached per resource id, with an empty string for no match.
 
-The replacement is a tinted copy of the module ic_oui_* drawable. The tint is the average color of the original drawable, measured by drawing the original into a 24 by 24 bitmap on every call. That is not cached, so it costs time on each load. The icon is sized to the original intrinsic size through a LayerDrawable.
+The replacement is a tinted copy of the module ic_oui_* drawable. The tint is the average color of the original drawable, measured by drawing the original into a 24 by 24 bitmap. Since v4.5.5 that colour is cached per resource id. The tinted copy is still rebuilt on each load. The icon is sized to the original intrinsic size through a LayerDrawable.
 
 ## 9. IPC and data contract
 
-ConfigProvider (authority com.qsport.oneui6qs.config, exported, no permission) only supports call().
-- get returns a Bundle with json from the prefs config. Any app can read it.
+ConfigProvider (authority com.qsport.oneui6qs.config, exported, no permission) only supports call(). Every call is rejected unless the caller is this app or System UI (since v4.5.5).
+- get returns a Bundle with json from the prefs config. Other callers get an empty Bundle.
 - publishTiles, with an extras tiles string: accepted only when the caller is com.android.systemui. Stores the tiles prefs key and the tiles_at time, and notifies TILES_URI when the list changed.
 - publishBlur, with an extras blur string: accepted only from System UI. Stores the blur prefs key.
 Query, insert, update and delete return null or 0.
@@ -222,7 +224,7 @@ NotificationPort restyles parts of the notification shade and leaves behavior to
 - Shelf (NotificationShelf, styled during sweep even when hidden): settings and clear buttons at 12 sp, 24 dp high, with an outlined pill on clear.
 - Rows (ExpandableNotificationRow, styled during sweep when visible): icon, app_icon and conversation_icon get a circle outline. App name and time are 12 sp regular. Title is 14 sp bold. Text and big_text are 14 sp regular. The font is the Samsung sec family.
 - sweep is called from the panel pre-draw, throttled to 250 ms. The first pass dumps the view tree once to the log to help debugging.
-- styleHeader runs from the wrapper hooks and calls size on app_name_text, time, title, text and big_text. size looks up the ids in package android instead of com.android.systemui, so it probably does nothing (see section 15).
+- styleHeader runs from the wrapper hooks and calls size on app_name_text, time, title, text and big_text. size looks up the ids in com.android.systemui (fixed in v4.5.5, section 15, item 2).
 
 ## 12. Volume panel
 
@@ -230,11 +232,11 @@ The volume panel colors and dimensions come from the resource layer (Replacement
 
 ## 13. Companion app and update check
 
-MainActivity (launcher) contains the following, top to bottom. A credit line (made by @fijlowwwreal on tt and Claude). The title QSPort6 and a subtitle. An update card. A device card with the version name and status message from OneUICompatibility. A module status card that shows Active or Waiting, the tile count and the time since the last publish. An explanation card for the tile editor. The Use Android blur switch, which writes androidBlur into the config and notifies GridConfig.URI. Getting started steps. A What you get list. A support notice (One UI 9 primary, 7 and 8 experimental, 6 and older unsupported). A version footer. All of these strings are hard-coded in Java. Only app_name is in strings.xml.
+MainActivity (launcher) contains the following, top to bottom. A credit line (Made by @fijlowwwreal on tt & Claude). The title QSPort6 and a subtitle. An update card. A module status card that shows Active or Waiting, the tile count and the time since the last publish. A device card with the version name and status message from OneUICompatibility. An explanation card for the tile editor. The Use Android blur switch, which writes androidBlur into the config and notifies GridConfig.URI. Getting started steps. A What you get list. A support notice (One UI 9 primary, 7 and 8 experimental, 6 and older and non-One UI devices unsupported). A version footer. All of these strings are hard-coded in Java. Only app_name is in strings.xml.
 
 Update flow: on resume, if no tag is known, UpdateChecker.check sends a HEAD request to https://github.com/ysyhass/QsPort6/releases/latest with redirects off, and reads the Location header to get the tag. isNewer compares the first three numeric parts. When a newer tag exists it posts one notification per tag (channel updates; on Android 13 and later it asks for POST_NOTIFICATIONS first, and the last announced tag is kept in the updates prefs). UpdateChecker.changelog then fetches CHANGELOG.md at that tag from raw.githubusercontent.com. The card shows the new notes, or the installed notes from the bundled asset. The button opens the release page in a browser. There is no GitHub token and no API call.
 
-OneUICompatibility reads ro.build.version.oneui through reflective SystemProperties.get. A numeric value of 10000 or more is divided by 10000, otherwise the major part is used. getStatus returns SUPPORTED for 9, EXPERIMENTAL for 7 and 8, and UNSUPPORTED for anything else. The hook gate in MainHook is 7 or newer (section 4).
+OneUICompatibility reads ro.build.version.oneui through reflective SystemProperties.get. A numeric value of 10000 or more is divided by 10000, otherwise the major part is used. getStatus returns SUPPORTED for 9, EXPERIMENTAL for 7 and 8, and UNSUPPORTED for anything else. The hook gate in MainHook is OneUICompatibility.isSupported(), which is 7 to 9 (section 4).
 
 Ui holds the palette (BG 10, 14, 25; CARD 22, 29, 45; ACCENT 104, 126, 255; GREEN, AMBER and RED; WHITE and MUTED text) and helpers for dp, shapes, ripple, cards, buttons and text. Motion holds ONE_UI, a PathInterpolator with control points 0.22, 0.25, 0, 1, and popIn, which animates scale and alpha over 420 ms.
 
@@ -242,32 +244,35 @@ Ui holds the palette (BG 10, 14, 25; CARD 22, 29, 45; ACCENT 104, 126, 255; GREE
 
 PrepTalk.md (owner notes): run a test build first with ./gradlew assembleDebug and report it to the owner. Make the release only after the owner says the build is ready. Release sequence: git add, git commit, git push, git tag v followed by the version, git push origin with that tag. The tag triggers the workflow. Also update CHANGELOG.md with a new section and README.md with the changes. The example commit adds CHANGELOG.md, OldChangelog.md, README.md, app/build.gradle and app/src.
 
-release.yml runs on tags starting with v, or on manual dispatch. Steps: checkout, JDK 17 (temurin), Gradle setup, Android SDK platform-tools, build-tools 36.0.0 added to the path, decode the KEYSTORE_BASE64 secret into the runner temp folder and check it with keytool, run ./gradlew assembleRelease with signing properties injected from secrets, run apksigner verify on every release APK under build/outputs/apk/release, publish a GitHub release whose body is CHANGELOG.md and whose files are the release APKs, then delete the temporary keystore.
+release.yml runs on tags starting with v, or on manual dispatch. Steps: checkout, JDK 17 (temurin), Gradle setup, Android SDK platform-tools, build-tools 36.0.0 added to the path, decode the KEYSTORE_BASE64 secret into the runner temp folder and check it with keytool (KEYSTORE_PASSWORD, KEY_ALIAS), run ./gradlew assembleRelease with signing properties injected from KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD, run apksigner verify on every release APK under build/outputs/apk/release, publish a GitHub release whose body is CHANGELOG.md and whose files are the release APKs, then delete the temporary keystore.
 
-Version bump: change versionName and versionCode in app/build.gradle. The versionCode is date-like (2026121405) and must keep increasing.
+Version bump: change versionName and versionCode in app/build.gradle. The versionCode is date-like (2026121408) and must keep increasing.
 
 ## 15. Known issues and dead code (found by reading source, not by running)
 
-Status after the fix pass (unreleased): 1 keys untracked and ignored, but still in git history, so the key should be rotated. 2, 3, 4, 5 (attachCompose and isPrimaryTarget), 6, 8, 10, 14 fixed. 7 libs.versions.toml removed; the JDK and build-tools versions were left as they are. 9 colour cache added; the swapped drawable is still rebuilt. 5 wideRow parameter and the TileEditor ripple duplicate left. 11, 12, 13 open: they need a device or a design decision.
+Status after the v4.5.5 and v4.5.6 fixes and the follow-up pass (commit 2536cb7 plus uncommitted changes): items 1, 2, 3, 4, 6, 8, 10 and 17 are fixed. Items 5, 7, 9 and 14 are partly fixed or mitigated, as described below. Items 11, 12 and 13 are still open. Item 15 is owner-only and was not changed. Items 18 and 19 are open notes.
 
 
 Ordered by importance.
-1. Signing keystores are committed. qsport-release.jks, test-release.jks and keystore.base64 are tracked by git (confirmed with git ls-files). If the repository is public, the release signing material is exposed. The release workflow reads its secrets from GitHub, so the copies in the repository are not needed. Recommended: rotate the release key if the repository was public, remove the files from the index and from history, and add a .gitignore. The PrepTalk git add step would also pick up build and .gradle output, because there is no .gitignore.
-2. NotificationPort.size looks up header text ids in package android instead of com.android.systemui, so the card header font sizes probably never change.
-3. installAreas is never called. The swipe area registration (updateAreas, removeAreas and the aCollapsible and aSlidable maps) does nothing. Swipe up works through SwipeCol instead.
-4. The field editing is never set to true, so the edit branch inside the expansion listener cannot run. Edit goes straight to TileEditorActivity.
-5. Other dead or duplicated code: QsPanelHook.attachCompose is unused and the fallback repeats its body. LegacyPanel.wideRow has an unused wide parameter. OneUICompatibility.isSupported and isPrimaryTarget are unused. TileEditorActivity.ripple duplicates Ui.ripple.
-6. Unused Config constants, confirmed by grep: COLUMNS, ROWS_PER_PAGE, A_TILE_HEIGHT_DP, A_SIDE_PADDING_RATIO, A_PAGED_LAYOUT_HEIGHT_DP, A_PAGED_TOP_PADDING_DP, CLOCK_TO_DATE_SCALE, A_BRIGHTNESS_SIDE_RATIO, A_BRIGHTNESS_TOP_DP and A_BRIGHTNESS_BOTTOM_DP. Columns and rows are now set in the tile editor (GridConfig), so COLUMNS and ROWS_PER_PAGE do nothing. The README used to list them.
-7. Build files are out of sync. libs.versions.toml is unused. The wrapper is Gradle 9.8.0 with AGP 8.5.2. The toml comment points at a missing docs file. The toml says JDK 21 while the build uses Java 17. CI uses build-tools 36 while compileSdk is 34.
-8. The hook gate in MainHook is version 7 or newer, but the UI calls One UI 10 and later unsupported.
-9. IconPack cost: colorOf draws a bitmap on every swap, and the swapped drawable is rebuilt on every load. A cache keyed by resource id and color would remove this.
-10. Main thread cost on rebuild: publishTiles converts every tile icon to PNG on the main thread each time the panel builds. Extra tiles are converted once per process.
+1. Fixed in the follow-up pass: .gitignore has real newlines and ignores *.jks, *.keystore and keystore.base64 (checked with git check-ignore). qsport-release.jks, test-release.jks and keystore.base64 are untracked and not in the working tree. They remain in git history, so rotate the release key if the repository was ever public.
+2. Fixed in v4.5.5: NotificationPort.size looks up the ids in com.android.systemui, so the card header font sizes apply.
+3. Fixed since v4.5.3: installAreas, updateAreas and removeAreas are removed. Swipe up works through SwipeCol, as before.
+4. Fixed since v4.5.3: the editing flag and its branch are removed, so Edit goes straight to TileEditorActivity.
+5. Partly fixed: QsPanelHook.attachCompose and OneUICompatibility.isPrimaryTarget are removed. Still present: the unused wide parameter of LegacyPanel.wideRow (its calls pass true), and the TileEditorActivity.ripple copy of Ui.ripple.
+6. Fixed: the unused Config constants (COLUMNS, ROWS_PER_PAGE, A_TILE_HEIGHT_DP, A_SIDE_PADDING_RATIO, A_PAGED_LAYOUT_HEIGHT_DP, A_PAGED_TOP_PADDING_DP, CLOCK_TO_DATE_SCALE, A_BRIGHTNESS_SIDE_RATIO, A_BRIGHTNESS_TOP_DP, A_BRIGHTNESS_BOTTOM_DP) are removed from Config.java.
+7. Partly fixed: gradle/libs.versions.toml is removed, so the JDK 21 and unused-dependency mismatches are gone. Still open: the wrapper is Gradle 9.8.0 with AGP 8.5.2, and CI installs build-tools 36.0.0 while compileSdk is 34.
+8. Fixed: MainHook gates on OneUICompatibility.isSupported(), so only One UI 7, 8 and 9 are hooked. The BLOCKED log text and the unsupported-device message now name the supported versions and the detected one.
+9. Partly fixed: the tint colour is cached per resource id (IconPack.cachedColor). The tinted copy is still rebuilt on each load.
+10. Fixed: LegacyPanel.publishTiles now runs the whole publish, including icon PNG conversion, on a background thread.
 11. Brittle reflection. Names such as slide$1, _expansionFraction, mIconFrame, mBarRootView, mTileLayout, mSecBrightnessSliderController and the SecQSPanelCompose class, and the Samsung SemBlurInfo API, are tied to this exact One UI 9 build. Each System UI update may break one of them. Most places log and fall back.
 12. addMissingTiles changes the real System UI tile list through changeTilesByUser. That is intended, but it persists.
 13. Static state survives panel rebuilds: lastCfg, extraTiles, addedSpecs and extrasCollected. Because addedSpecs is kept, a custom or stock tile the user removed and then re-added in the same process is not re-added. Low impact.
-14. ConfigProvider is exported with no permission. It exposes only the user layout and the blur switch, but any app can read them. A signature permission would close it.
+14. Mitigated: ConfigProvider.call() rejects every caller except this app and System UI. The provider is still exported with no permission, so a signature permission would still be stronger.
 15. Telegram.md and PrepTalk.md contain owner-only text. Do not change or push them.
 16. The README counts and the config list were out of date. They were corrected in the README update made with this file.
+17. Fixed in the follow-up pass: xposed-api/build/ is removed from the index with git rm --cached (staged deletion; the files stay on disk). The existing build/ rule in .gitignore covers it, so no new rule was needed.
+18. PowerMenuPort depends on System UI resource names (sec_global_actions_icon, sec_global_actions_icon_label_view, sec_global_actions_label, sec_global_actions_key_settings) and on the module drawable oneui6_squircle. Its glyph extraction assumes white icons on a coloured circle. A System UI update may break it.
+19. The power menu restyle is not in the What you get list on MainActivity. Adding it is an app text change, so it was not made in this documentation pass.
 
 ## 16. Editing rules for agents
 
@@ -284,4 +289,4 @@ Ordered by importance.
 
 ## 17. Verification status
 
-Read in full: every Java source in app/src/main/java/com/qsport, the xposed-api stubs, the manifest, the Gradle files, the release workflow, the values resources (strings, styles, arrays, qs_colors, volume_colors, oui_colors), README.md, CHANGELOG.md, OldChangelog.md, PrepTalk.md and Telegram.md. Replacements.java was checked by its structure and by counting its rows with grep, not read line by line. The drawable folder and the values-night folder were listed, not opened file by file. The git history was read at commit level. Nothing was compiled, installed or run.
+Verification, commit 2536cb7 plus the follow-up pass: read in full MainActivity.java, PowerMenuPort.java, MainHook.java, OneUICompatibility.java, GridConfig.java, ConfigProvider.java, Config.java, UpdateChecker.java, Motion.java, Ui.java, all Gradle and settings files, .gitignore, release.yml, and every Markdown file in the repository. Read as a diff since v4.5.3: LegacyPanel.java, QsPanelHook.java, IconPack.java, NotificationPort.java. BlurBridge.java and TileEditorActivity.java were checked by grep against the constants and behaviours stated in sections 7 and 10, not read line by line. LegacyPanel.java outside the diff and IconPack.java outside the diff were not re-read line by line; the named mechanisms exist. Replacements.java was checked by its header and by counting rows (71 DIMENS, 59 COLORS, 186 DRAWABLES). The drawable folder was listed, not opened file by file. .gemini/settings.json was read as data only. ./gradlew assembleDebug --offline succeeded (Gradle 9.8.0 on JDK 21 on the device) after the BLOCKED message change. No release build, signing or tag was run.
