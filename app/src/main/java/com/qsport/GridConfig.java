@@ -33,6 +33,7 @@ final class GridConfig {
     int cols = DEF_COLS;
     int rows = DEF_ROWS;
     boolean androidBlur;
+    boolean quickLongPressMenu; // off: long press on a collapsed quick tile does nothing (the old bug is opt-in)
 
     interface Key<T> { String spec(T item); }
 
@@ -47,6 +48,7 @@ final class GridConfig {
             if (hidden != null) for (int i = 0; i < hidden.length(); i++) c.hidden.add(hidden.getString(i));
             c.cols = clamp(o.optInt("cols", DEF_COLS), MIN_COLS, MAX_COLS);
             c.androidBlur = o.optBoolean("androidBlur");
+            c.quickLongPressMenu = o.optBoolean("quickLongPressMenu");
             c.rows = clamp(o.optInt("rows", DEF_ROWS), MIN_ROWS, MAX_ROWS);
         } catch (Throwable ignored) { }
         return c;
@@ -60,6 +62,7 @@ final class GridConfig {
             o.put("cols", cols);
             o.put("rows", rows);
             o.put("androidBlur", androidBlur);
+            o.put("quickLongPressMenu", quickLongPressMenu);
             return o.toString();
         } catch (Throwable t) { return "{}"; }
     }

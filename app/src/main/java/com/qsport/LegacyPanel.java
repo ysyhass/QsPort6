@@ -75,6 +75,8 @@ final class LegacyPanel {
     private Method flowGet;
     private ViewTreeObserver.OnPreDrawListener preDraw;
     private float lastLogged = -2f;
+    private volatile float expansion = 1f; // shade QS expansion, 0 = collapsed, 1 = expanded; stays 1 if unknown
+    private final List<View> gridTiles = new ArrayList<>(); // stock grid tiles: longClickable follows the collapsed gate
     private View brightnessWrap;
     private Object controller;
     private Object brightnessBar;
@@ -411,6 +413,7 @@ final class LegacyPanel {
         card1.addView(dots, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Config.A_PAGE_INDICATOR_HEIGHT_DP)));
 
         final int perPage = cols * rows;
+        gridTiles.clear();
         int n = 0;
         TileGrid grid = null;
         for (Object tile : pool) {
@@ -429,6 +432,7 @@ final class LegacyPanel {
                 }};
                 register(tile, v, up, callbackCls, addCallback);
                 grid.addView(v);
+                gridTiles.add(v);
                 n++;
             } catch (Throwable t) { log("grid tile skipped: " + t); }
         }
@@ -527,12 +531,12 @@ final class LegacyPanel {
     private float miniWeight(Object tile) {
         try {
             CharSequence l = mLabel != null ? (CharSequence) mLabel.invoke(tile) : null;
-            if (l == null) return 1f;
+            if (l == null) return dp(120); // label not loaded yet: use a normal pill width, not a weight of 1 (that squeezed the tile to nothing)
             Paint paint = new Paint();
             paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13, ctx.getResources().getDisplayMetrics()));
             paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             return paint.measureText(l.toString()) + dp(34 + 10 + 14);
-        } catch (Throwable t) { return 1f; }
+        } catch (Throwable t) { return dp(120); }
     }
 
     /** SystemUI's own notification-panel brightness bar (Samsung slider, icons and dots menu). */
@@ -632,11 +636,14 @@ final class LegacyPanel {
         register(tile, p, up, callbackCls, addCallback);
         p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             // wide tiles: the icon toggles, the rest of the pill opens the menu when the tile has one
-            boolean menu = p.opensMenu();
-            if (!p.nativeClick(menu)) invoke(menu ? mLongClick : mClick, tile, v);
+            boolean menu = p.opensMenu() ? (expansion >= 0.5f | lastCfg.quickLongPressMenu) : false;
+            log("pill click menu=" + menu + " exp=" + expansion + " sw=" + lastCfg.quickLongPressMenu); if (!p.nativeClick(menu)) invoke(menu ? mLongClick : mClick, tile, v);
         }});
         p.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) {
-            if (!p.nativeClick(true)) invoke(mLongClick, tile, v);
+            log("pill long exp=" + expansion + " sw=" + lastCfg.quickLongPressMenu + " hasMenu=" + p.hasMenu + " wide=" + p.wide + " mLong=" + (mLongClick != null)); if (expansion < 0.5f && !lastCfg.quickLongPressMenu) return true; // collapsed: only when the user turned the old behaviour on
+            boolean off = p.offIcon();
+            log("long press pill offIcon=" + off);
+            if (off) p.nativeLongPress(); else if (!p.nativeClick(true)) p.nativeLongPress();
             return true;
         }});
     }
@@ -846,6 +853,8 @@ final class LegacyPanel {
                 try {
                     Object v = flowGet.invoke(flow);
                     float e = v instanceof Number ? ((Number) v).floatValue() : 1f;
+                    expansion = e;
+                    for (View g : gridTiles) g.setLongClickable(e >= 0.5f || lastCfg.quickLongPressMenu);
                     if (Math.abs(e - lastLogged) > 0.25f) { lastLogged = e; log("expansion=" + e); }
                     float a = clamp((e - 0.25f) / 0.75f);
                     col.setAlpha(a);
@@ -1285,6 +1294,21 @@ final class LegacyPanel {
             return wide && hasMenu && x >= 0 && (x < circle.getLeft() - dp(10) || x > circle.getRight() + dp(6));
         }
 
+        /** Stock tile long click (opens the tile detail): the tile view own listener, never the tile longClick directly. */
+        void nativeLongPress() {
+            if (nativeView != null) nativeView.performLongClick();
+        }
+ 
+        /** Long press off the icon: the label part of a wide tile, whether or not the tile reports a menu. */
+        boolean offIcon() {
+            float x = downX;
+            downX = -1;
+            if (!wide) return false;
+            if (x < 0) return false;
+            if (x < circle.getLeft() - dp(10)) return true;
+            return x > circle.getRight() + dp(6);
+        }
+ 
         void attachNative(View nv) {
             nativeView = nv;
             nv.setAlpha(0f);

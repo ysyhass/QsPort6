@@ -107,6 +107,26 @@ public class MainActivity extends Activity {
         blur.addView(sw);
         blur.addView(bt);
         root.addView(blur, Ui.lp(this, Ui.MATCH, Ui.WRAP, 0, 26));
+        // ---- long press menu when collapsed ----
+        LinearLayout lcard = Ui.card(this, Ui.CARD, 20, 20);
+        android.widget.Switch lsw = new android.widget.Switch(this);
+        lsw.setText("Long press menu when collapsed");
+        lsw.setTextSize(18);
+        lsw.setTextColor(Ui.WHITE);
+        lsw.setChecked(GridConfig.load(bp).quickLongPressMenu);
+        lsw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                GridConfig c = GridConfig.load(bp);
+                c.quickLongPressMenu = on;
+                c.save(bp);
+                getContentResolver().notifyChange(GridConfig.URI, null);
+            }
+        });
+        TextView lt = Ui.text(this, "Long pressing Wi-Fi or Bluetooth without expanding quick settings opens their menu and expands the panel. " + "It is a bug, but some people find it useful. Off: long press does nothing until quick settings is open.", 13, Ui.MUTED);
+        lt.setPadding(0, dp(8), 0, 0);
+        lcard.addView(lsw);
+        lcard.addView(lt);
+        root.addView(lcard, Ui.lp(this, Ui.MATCH, Ui.WRAP, 0, 26));
 
         // ---- getting started ----
         root.addView(Ui.label(this, "GETTING STARTED"), Ui.lp(this, Ui.WRAP, Ui.WRAP, 0, 14));

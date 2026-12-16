@@ -69,6 +69,7 @@ MainActivity is the launcher screen of the app (package com.qsport.oneui6qs). It
 - **Device:** shows the One UI version and whether it is the primary target (One UI 9), experimental (One UI 7 and 8), or unsupported. The hooks run only on One UI 7 to 9.
 - **Updates:** on resume, if no check has succeeded yet, it asks GitHub for the latest release (no token, no API). If a newer version exists it shows that version changelog and posts one notification per version. On Android 13 and later it asks for notification permission first. The download button opens the releases/latest page.
 - **Use Android blur:** saves androidBlur in the config and notifies the config URI, so System UI applies the change.
+- **Long press menu when collapsed:** off by default. When on, a long press on the quick tiles while the panel is collapsed opens their menu and expands the panel, which is the old behaviour. This does not work yet; see the changelog.
 - **Tile editor card:** a text card explaining that the editor opens from the pencil button in quick settings. MainActivity does not start the editor itself.
 - **Fixed text:** Getting started, What you get, the support notice and the version footer are plain strings in MainActivity.java.
  

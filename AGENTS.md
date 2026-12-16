@@ -17,7 +17,7 @@ The same APK also contains a companion app (package com.qsport.oneui6qs). The ap
 
 Primary target: Samsung Galaxy S23 (SM-S911U1) on One UI 9.0. One UI 7 and 8 are marked experimental. One UI 6 and older, and One UI 10 and newer, are refused at runtime (hooks run only on One UI 7, 8 and 9).
 
-Version in the repository: 4.5.6 (versionName in app/build.gradle, top section of CHANGELOG.md, git tag v4.5.6 at HEAD, commit 2536cb7). Upstream: https://github.com/ysyhass/QsPort6
+Version in the repository: 4.5.7 (versionName in app/build.gradle, top section of CHANGELOG.md; the v4.5.7 tag is created only at release). Upstream: https://github.com/ysyhass/QsPort6
 
 ## 2. Repository layout
 
@@ -31,7 +31,7 @@ Top level:
 - app/: the Android application module (LSPosed module plus companion app).
 - xposed-api/: a compile-only stub of the Xposed API (de.robv.android.xposed and android.content.res X classes). Methods return null or do nothing. The real implementation is supplied at runtime by LSPosed or Vector.
 - .github/workflows/release.yml: tag-driven release build and GitHub release.
-- .git: history with tags v4.3.0 to v4.5.6.
+- .git: history with tags v4.3.0 to v4.5.7. v4.5.7 is tagged by the release (section 14).
 - Signing material (qsport-release.jks, test-release.jks, keystore.base64) is no longer tracked and is not in the working tree. It is still in git history. See section 15, item 1.
 - build/ and .gradle/: generated output, ignored when reading.
 - .gemini/settings.json: tracked MCP filesystem server config for tooling. Not used by the build.
@@ -71,7 +71,7 @@ app/src/main/assets/xposed_init contains com.qsport.MainHook, the entry class LS
 - settings.gradle includes :app and :xposed-api. Repositories are google and mavenCentral, and project-level repositories are rejected.
 - gradle.properties: JVM arguments -Xmx1536m, android.useAndroidX=false, android.nonTransitiveRClass=true, plus org.gradle.daemon, org.gradle.parallel, org.gradle.caching and org.gradle.vfs.watch.
 - gradle/wrapper/gradle-wrapper.properties points at Gradle 9.8.0. An AGP 8.5.2 build with a Gradle 9.8.0 wrapper is an unusual pairing. If the build fails, check this pair first.
-- app/build.gradle: namespace com.qsport, applicationId com.qsport.oneui6qs, compileSdk 34, minSdk 28, targetSdk 34, versionCode 2026121408, versionName 4.5.6, source and target Java 17. The release build has minifyEnabled false (no shrinking, no obfuscation). It has compileOnly project(:xposed-api) and no implementation dependencies. A task named copyChangelog copies CHANGELOG.md into build/changelogAssets, which is added as an assets source and runs before preBuild, so the app can show the changelog.
+- app/build.gradle: namespace com.qsport, applicationId com.qsport.oneui6qs, compileSdk 34, minSdk 28, targetSdk 34, versionCode 2026121409, versionName 4.5.7, source and target Java 17. The release build has minifyEnabled false (no shrinking, no obfuscation). It has compileOnly project(:xposed-api) and no implementation dependencies. A task named copyChangelog copies CHANGELOG.md into build/changelogAssets, which is added as an assets source and runs before preBuild, so the app can show the changelog.
 - xposed-api/build.gradle: an Android library with namespace de.robv.android.xposed.stub and minSdk 26.
 - gradle/libs.versions.toml was removed. No version catalog is in use, so the libraries it used to list are not used anywhere.
 - Build commands: ./gradlew assembleDebug for a test build, or assembleRelease for a signed build.
@@ -145,10 +145,10 @@ Build steps in attach():
 7. Builds the view tree. A column with top padding PANEL_TOP_PADDING_DP (112 dp fallback), then a header row of three icons (edit, power, settings), then a PanelScroll body containing the wide row, card 1 (paged grid), card 2 (brightness and mini tiles) and the bottom wide row.
 8. Landscape: the grid is 7 columns by 1 row (Config.LAND_COLUMNS). The top row becomes four wide tiles in one row. The header icons move to a floating row to the right of the battery icons. Carrier and system icons are shifted to stay inside the side margins.
 9. Portrait: rows come from cfg.rows (2 to 4). Cell height is GRID_CELL_HEIGHT_DP (86 dp) minus cellShrink. fitPortrait shrinks cells, by at most 14 dp, or trims the bottom padding when the cards would overflow. If it still cannot fit, the panel becomes scrollable (portraitOverflow).
-10. Grid: TileGrid pages of cols times rows. Each cell is a stock SecQSTileView with labels shown. Pages sit in a Pager (horizontal scroll with fling snapping) with dots.
+10. Grid: TileGrid pages of cols times rows. Each cell is a stock SecQSTileView with labels shown and keeps its own stock long-click listener. gridTiles lists them, and the pre-draw hook sets setLongClickable to (expansion at least 0.5, or the switch on), so a collapsed long press does nothing when the switch is off. Pages sit in a Pager (horizontal scroll with fling snapping) with dots.
 11. Brightness card: nativeBrightness creates a second instance of the notification BrightnessBar from the captured constructor arguments, inflates it into a holder, hides its own tile row, calls setExpanded(true) and setListening(true), and keeps its root view. matchSliderThickness sets the track height to the stock thickness, or to 26 dp plus 3. If the native bar cannot be built, buildBrightness uses a plain SeekBar with Samsung progress drawable. That one writes SCREEN_BRIGHTNESS and sets manual brightness mode, and its dots button opens Display settings.
-12. Mini tiles are PillTile objects in a row. Their widths are weighted by the measured label width plus icon and padding, so labels are not cut off.
-13. Wide and mini tiles (PillTile) have a visual layer and an invisible stock SecQSTileView (attachNative). Its mIconFrame receives performClick or performLongClick. A tap on the icon toggles. A tap on the rest of a wide tile opens its menu when it has one. A long press opens the menu. If the native view is unusable, it falls back to QSTile click or longClick through Expandable.fromView.
+12. Mini tiles are PillTile objects in a row. Their widths are weighted by the measured label width plus icon and padding, so labels are not cut off. If the label is not loaded yet, the weight is 120 dp (since 4.5.7); a weight of 1 squeezed the Dark mode pill to nothing.
+13. Wide and mini tiles (PillTile) have a visual layer and an invisible stock SecQSTileView (attachNative), kept in nativeView. A tap on the icon toggles, through the native icon frame. A tap on the rest of a wide tile opens its menu when it has one. A long press on the icon long-clicks the native icon frame. A long press off the icon (offIcon, wide tiles only) calls nativeLongPress, which long-clicks nativeView, the stock tile view, so the stock listener opens the tile detail. The PillTile never calls the tile longClick method directly: for Wi-Fi that call runs WifiTile.handleLongClick with no intent and disconnects Wi-Fi (section 18). Before any of this, the collapsed gate runs: when expansion is below 0.5 and the switch is off, the press is ignored.
 14. Callbacks: register creates a dynamic Proxy that implements QSTile.Callback. onStateChanged posts the state to the main thread and updates the view.
 15. Going live: for each record it calls setListening(this, true), refreshState, then applies the current state.
 16. It logs panel attached with wide, mini, bottom, grid and pages counts.
@@ -201,7 +201,7 @@ ConfigProvider (authority com.qsport.oneui6qs.config, exported, no permission) o
 Query, insert, update and delete return null or 0.
 
 Preferences file qsport_config, MODE_PRIVATE in the module app:
-- config: GridConfig JSON, {order: [spec], hidden: [spec], cols: 3 to 5 with default 4, rows: 2 to 4 with default 3, androidBlur: boolean}.
+- config: GridConfig JSON, {order: [spec], hidden: [spec], cols: 3 to 5 with default 4, rows: 2 to 4 with default 3, androidBlur: boolean, quickLongPressMenu: boolean with default false}.
 - tiles: JSON array published by System UI, each {spec, label, icon as base64 PNG 72 px white, extra boolean}.
 - tiles_at: epoch milliseconds of the last publish. MainActivity shows Active when the count is above zero and tiles_at is set.
 - blur: JSON array of the recorded SemBlurInfo builder calls for the strongest panel blur. Each entry is [methodName, arg, ...], where int arguments are written as i followed by the value and float arguments as f followed by the value.
@@ -232,7 +232,7 @@ The volume panel colors and dimensions come from the resource layer (Replacement
 
 ## 13. Companion app and update check
 
-MainActivity (launcher) contains the following, top to bottom. A credit line (Made by @fijlowwwreal on tt & Claude). The title QSPort6 and a subtitle. An update card. A module status card that shows Active or Waiting, the tile count and the time since the last publish. A device card with the version name and status message from OneUICompatibility. An explanation card for the tile editor. The Use Android blur switch, which writes androidBlur into the config and notifies GridConfig.URI. Getting started steps. A What you get list. A support notice (One UI 9 primary, 7 and 8 experimental, 6 and older and non-One UI devices unsupported). A version footer. All of these strings are hard-coded in Java. Only app_name is in strings.xml.
+MainActivity (launcher) contains the following, top to bottom. A credit line (Made by @fijlowwwreal on tt & Claude). The title QSPort6 and a subtitle. An update card. A module status card that shows Active or Waiting, the tile count and the time since the last publish. A device card with the version name and status message from OneUICompatibility. An explanation card for the tile editor. The Use Android blur switch, which writes androidBlur into the config and notifies GridConfig.URI. The Long press menu when collapsed switch (default off), which writes quickLongPressMenu the same way. Getting started steps. A What you get list. A support notice (One UI 9 primary, 7 and 8 experimental, 6 and older and non-One UI devices unsupported). A version footer. All of these strings are hard-coded in Java. Only app_name is in strings.xml.
 
 Update flow: on resume, if no tag is known, UpdateChecker.check sends a HEAD request to https://github.com/ysyhass/QsPort6/releases/latest with redirects off, and reads the Location header to get the tag. isNewer compares the first three numeric parts. When a newer tag exists it posts one notification per tag (channel updates; on Android 13 and later it asks for POST_NOTIFICATIONS first, and the last announced tag is kept in the updates prefs). UpdateChecker.changelog then fetches CHANGELOG.md at that tag from raw.githubusercontent.com. The card shows the new notes, or the installed notes from the bundled asset. The button opens the release page in a browser. There is no GitHub token and no API call.
 
@@ -246,11 +246,11 @@ PrepTalk.md (owner notes): run a test build first with ./gradlew assembleDebug a
 
 release.yml runs on tags starting with v, or on manual dispatch. Steps: checkout, JDK 17 (temurin), Gradle setup, Android SDK platform-tools, build-tools 36.0.0 added to the path, decode the KEYSTORE_BASE64 secret into the runner temp folder and check it with keytool (KEYSTORE_PASSWORD, KEY_ALIAS), run ./gradlew assembleRelease with signing properties injected from KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD, run apksigner verify on every release APK under build/outputs/apk/release, publish a GitHub release whose body is CHANGELOG.md and whose files are the release APKs, then delete the temporary keystore.
 
-Version bump: change versionName and versionCode in app/build.gradle. The versionCode is date-like (2026121408) and must keep increasing.
+Version bump: change versionName and versionCode in app/build.gradle. The versionCode is date-like (2026121409) and must keep increasing.
 
 ## 15. Known issues and dead code (found by reading source, not by running)
 
-Status after the v4.5.5 and v4.5.6 fixes and the follow-up pass (commit 2536cb7 plus uncommitted changes): items 1, 2, 3, 4, 6, 8, 10 and 17 are fixed. Items 5, 7, 9 and 14 are partly fixed or mitigated, as described below. Items 11, 12 and 13 are still open. Item 15 is owner-only and was not changed. Items 18 and 19 are open notes.
+Status at v4.5.7 (see section 18 for open problems): items 1, 2, 3, 4, 6, 8, 10 and 17 are fixed. Items 5, 7, 9 and 14 are partly fixed or mitigated. Items 11, 12 and 13 are still open. Item 15 is owner-only. Items 18 and 19 are open notes.
 
 
 Ordered by importance.
@@ -282,6 +282,7 @@ Ordered by importance.
 - Do not run a release or push a tag until the owner says the test build is ready (PrepTalk rule).
 - Do not modify PrepTalk.md or Telegram.md.
 - Hooks must never throw into System UI. Wrap new hook code in try and log with the [QsPort] prefix (Config.TAG), as the existing code does.
+- Do not call a tile click or longClick method directly from a listener. Long-click the stock tile view instead (nativeView, or the grid view own listener). Direct calls disconnect Wi-Fi (section 18).
 - Panel and editor colors come from the System UI night resources. The app palette lives in Ui.java.
 - Do not assume a library is available. The only build dependency is the compile-only Xposed stub.
 - Test on One UI 9 first. One UI 7 and 8 are experimental.
@@ -289,4 +290,25 @@ Ordered by importance.
 
 ## 17. Verification status
 
-Verification, commit 2536cb7 plus the follow-up pass: read in full MainActivity.java, PowerMenuPort.java, MainHook.java, OneUICompatibility.java, GridConfig.java, ConfigProvider.java, Config.java, UpdateChecker.java, Motion.java, Ui.java, all Gradle and settings files, .gitignore, release.yml, and every Markdown file in the repository. Read as a diff since v4.5.3: LegacyPanel.java, QsPanelHook.java, IconPack.java, NotificationPort.java. BlurBridge.java and TileEditorActivity.java were checked by grep against the constants and behaviours stated in sections 7 and 10, not read line by line. LegacyPanel.java outside the diff and IconPack.java outside the diff were not re-read line by line; the named mechanisms exist. Replacements.java was checked by its header and by counting rows (71 DIMENS, 59 COLORS, 186 DRAWABLES). The drawable folder was listed, not opened file by file. .gemini/settings.json was read as data only. ./gradlew assembleDebug --offline succeeded (Gradle 9.8.0 on JDK 21 on the device) after the BLOCKED message change. No release build, signing or tag was run.
+Verification at v4.5.7: the long-press code in LegacyPanel (PillTile listener, offIcon, nativeLongPress, the grid gate), GridConfig, the MainActivity switch card and the release workflow were read in this session. ./gradlew assembleDebug --offline succeeded after each code change. The release build runs in GitHub Actions on tag v4.5.7, and its result was not checked from this session. The rest of the verification from commit 2536cb7 still applies, except that section 6 steps 10 and 13 and section 9 are now updated.
+
+## 18. Open problems at v4.5.7 (not yet fixed)
+
+Problem A: the Wi-Fi wide tile does not open its menu on long press in expanded quick settings.
+Tried 1: offIcon routed an off-icon long press to the tile longClick method, because opensMenu needs hasMenu and it stayed false for Wi-Fi. Result: the press reached the tile (log: pill long exp=1.0 sw=true hasMenu=true wide=true, then long press pill offIcon=true), and WifiTile.handleLongClick logged getLongClickIntent is null. Wi-Fi then disconnected and started a scan. Calling longClick directly is the wrong call for Wi-Fi.
+Tried 2 (v4.5.7 build): nativeLongPress long-clicks the stock tile view, so its own listener runs. Stock long presses in the logs run GestureDetector LONG_PRESS and then SecQSDetailInteractor.showTileDetail with PopupDetailRequest. Not tested on the device yet. Test: long-press the Wi-Fi label in expanded quick settings, and check that Wi-Fi stays connected.
+
+Problem B: the switch Long press menu when collapsed has no effect. With the switch off, the notification-panel tiles still open the Wi-Fi menu.
+Tried 1 (v4.5.7 build): the PillTile listener returns early when expansion is below 0.5 and the switch is off. Result: the menu still opened from the notification-panel tiles. The logs show the gate has data: expansion goes 0.0 to 1.0 from _expansionFraction, and sw=true reaches LegacyPanel. So the gate is not blind.
+Hypothesis (not confirmed): the six notification-panel tiles that still open the menu are stock Samsung header tiles. Their specs come first in the tile list (Wifi, Bluetooth, SoundMode, RotationLock, AirplaneMode, Flashlight), and LegacyPanel does not draw them, so no QsPort code sees their press.
+Tried 2 (v4.5.7 build): grid tiles get setLongClickable from the pre-draw hook. Not tested on the device.
+Next: confirm which views the header tiles are (log their view class and parent when the notification panel is built), or hook the stock header tile long click. Only then can the switch cover them.
+
+Problem C: a grid Wi-Fi tile disconnected on long press in a test build. Cause: the grid listener had been replaced with a direct tile longClick call, the same mistake as Problem A. Fixed by removing that override, so the stock listener runs again. Not tested on the device.
+
+Diagnostics in v4.5.7 (remove once A and B are fixed): LegacyPanel logs pill long with exp, sw, hasMenu, wide and mLong, and long press pill offIcon. Search the LSPosed logs for long press and pill long.
+
+Another module runs in the same System UI process: dev.denver.dressroomadvanced. Its logs show media artwork and accessibility shortcut errors, not tiles. Disable it when testing, to rule it out.
+
+Also in this build: the PillTile click listener opens a wide tile menu only when expansion is at least 0.5 or the switch is on, and it logs pill click. This came from the earlier diagnostic work and has not been tested on the device. Check it with Problem B.
+Test checklist for the next session: reconnect Wi-Fi after each long press test. Expanded quick settings: a Wi-Fi wide label long press opens the detail and Wi-Fi stays connected. Switch off, collapsed: a long press on the notification-panel tiles does nothing. Switch on: the old behaviour returns.
